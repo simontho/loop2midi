@@ -3,8 +3,8 @@
 const SLOTS = ["kick", "snare", "chat", "ohat", "perc", "clap", "cymbal", "lowperc"];
 const NAME = { kick: "Kick", snare: "Snare", chat: "Closed Hat", ohat: "Open Hat", perc: "Perc", clap: "Clap", cymbal: "Ride / Crash", lowperc: "Low Perc / Toms" };
 const ROLES = { snare: ["snare", "clap"], ohat: ["ohat", "cymbal"], perc: ["perc", "lowperc"] };
-const SRC = { name: "file name", autocorr: "autocorrelation", snap: "snapped to bars", override: "you", default: "default", bars: "bar count first",
-              kick: "kick on 1", timing: "off-beat timing", spectrum: "spectrum" };
+const SRC = { name: "from the file name", autocorr: "from the audio", snap: "snapped to bars", override: "you set it", default: "default", bars: "best bar count",
+              kick: "from the kicks", timing: "off-beat timing", spectrum: "from the sound" };
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const noteName = n => NOTE_NAMES[n % 12] + (Math.floor(n / 12) - 2);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue("--" + v).trim();
@@ -12,9 +12,17 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const DEFAULT_DENSITY = 72;
 const FLAG_TEMPO = 0.55;
+const SURE = 0.8;
+const ICON = {
+  sliders: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>`,
+  down: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>`,
+  grip: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".6"/><circle cx="15" cy="6" r=".6"/><circle cx="9" cy="12" r=".6"/><circle cx="15" cy="12" r=".6"/><circle cx="9" cy="18" r=".6"/><circle cx="15" cy="18" r=".6"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true" style="margin-left:2px"><path d="M7 5l12 7-12 7z"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`,
+};
 
 const G = { kits: {}, kit: "Picoplex / Drum Sequencer", bars: "2", layout: "tracks", sep: false, view: "loop",
-            sel: -1, playing: false, outdir: "", drumsep: false, mode: "loops", song: false, songStems: false };
+            sel: -1, playing: false, outdir: "", drumsep: false, mode: "loops", song: false, songStems: false, menu: false, more: false };
 const DATA = [];
 const S = [];
 
@@ -24,13 +32,16 @@ function newState(a) {
            trim: Object.fromEntries(SLOTS.map(s => [s, (ui.trims || {})[s] || 0])),
            roles: Object.assign({ snare: "snare", ohat: "ohat", perc: "perc" }, ui.roles || {}),
            exp: !!ui.exp, feel: ui.feel != null ? ui.feel : 0, dyn: ui.dyn != null ? ui.dyn : 100,
-           mute: {}, solo: {}, saved: null, buffer: null };
+           mute: {}, solo: {}, saved: null, savedSig: null, buffer: null };
 }
+
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
+G.more = store.get("l2m.more") === "1";
 
 const STATIC = !!window.L2M_STATIC;
 const backend = () => window.L2M_BACKEND;
 const DRAG_DATA = /[?&]drag=data\b/.test(location.search);
-const DRAG_TIP = "drag into Reason (if the drop does nothing, use Save .mid: it downloads the file)";
 
 async function api(path, body, raw) {
   let j;
@@ -43,8 +54,23 @@ async function api(path, body, raw) {
   return j;
 }
 const audioBytes = async id => STATIC ? (await backend()).audio(id) : (await fetch(`/api/audio?id=${id}`)).arrayBuffer();
-const midHref = st => STATIC ? st.savedUrl : `/api/mid?path=${encodeURIComponent(st.saved)}`;
+const midHref = st => STATIC ? (DRAG_DATA ? st.savedData : st.savedUrl) : `/api/mid?path=${encodeURIComponent(st.saved)}`;
+const dragUrl = st => STATIC ? (DRAG_DATA ? st.savedData : st.savedUrl) : `${location.origin}/api/mid?path=${encodeURIComponent(st.saved)}`;
 function downloadUrl(url, name) { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+
+let toastTimer;
+function toast(html, kind = "ok", detail = "") {
+  const el = $("toast");
+  el.innerHTML = `<span class="${kind === "ok" ? "ok" : "bad"}" aria-hidden="true">${kind === "ok" ? "✓" : "!"}</span><span>${html}</span>`;
+  el.title = detail; el.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), kind === "ok" ? 2800 : 6500);
+}
+function plainError(raw) {
+  let s = String(raw || "failed").split("\n")[0].replace(/^[A-Za-z]*(Error|Exception): */, "");
+  s = s.replace(/'[^']*\/[^']*'|"[^"]*\/[^"]*"/g, "the file").replace(/(^|\s)\/\S+/g, "$1…");
+  return s.length > 140 ? s.slice(0, 137) + "…" : s;
+}
+function fail(e, what = "") { const raw = (e && e.message) || String(e); toast(esc((what ? what + ": " : "") + plainError(raw)), "bad", raw); }
 
 function slots(i) {
   const a = DATA[i], st = S[i], src = st.exp ? a.lanes_split : a.lanes, n = src.kick.rel.length;
@@ -90,48 +116,91 @@ function readout(timing, rel, written, six) {
   const resid = [...on.map(k => Math.abs(timing[k] - push)), ...off.map(k => Math.abs(timing[k] - push - late))].sort((x, y) => x - y);
   return { push, swing, tight: resid[Math.floor(resid.length / 2)], n: on.length + off.length };
 }
-function fmtPush(ms) { return Math.abs(ms) < 1.5 ? `<b>on grid</b>` : ms < 0 ? `<b class="push">−${Math.abs(ms).toFixed(0)} ms</b> push` : `<b class="drag">+${ms.toFixed(0)} ms</b> drag`; }
-const READOUT_TIP = "Over the hits written: the on-beats' timing against the grid (− = early, a push; + = late, a drag), " +
-  "± = how tight the hits sit around that, then the off-beats' swing. Each step's timing is a mean over the loop's cycles, " +
-  "so in a loop longer than the output the tightness under-reads the jitter between cycles.";
+function fmtPush(ms) { return Math.abs(ms) < 1.5 ? `on grid` : ms < 0 ? `<span class="push">−${Math.abs(ms).toFixed(0)} ms</span>` : `<span class="drag">+${ms.toFixed(0)} ms</span>`; }
+function readoutTip(r) {
+  const p = Math.abs(r.push) < 1.5 ? "on the grid" : r.push < 0 ? `${Math.abs(r.push).toFixed(0)} ms early (a push)` : `${r.push.toFixed(0)} ms late (a drag)`;
+  return `Timing of the ${r.n} hits written: the on-beats sit ${p}; ±${r.tight.toFixed(0)} ms = how tight the hits sit around that; ` +
+    (r.swing != null ? `the off-beats swing ${r.swing.toFixed(0)} %.` : "no swing read (too few off-beats).") +
+    " Each step's timing is a mean over the loop's cycles, so in a loop longer than the output the tightness under-reads the jitter between cycles.";
+}
 const flags = a => a.tempo && a.tempo.confidence < FLAG_TEMPO ? ["tempo unsure"] : [];
 
-function confColor(c) { return c >= .8 ? css("ok") : c >= .55 ? css("mid") : css("low"); }
-function conf(c) { const n = Math.round(c * 5), col = confColor(c);
-  return `<span class="conf" title="confidence ${(c * 100).toFixed(0)} %">${[0, 1, 2, 3, 4].map(k => `<i style="background:${k < n ? col : ""}"></i>`).join("")}</span>`; }
+function confWord(c) { return c >= SURE ? ["sure", "ok"] : c >= FLAG_TEMPO ? ["check", "mid"] : ["unsure", "low"]; }
+function confColor(c) { return css(confWord(c)[1]); }
+function conf(c) { const [w, k] = confWord(c); return `<span class="dot" style="background:var(--${k})" role="img" aria-label="confidence ${Math.round(c * 100)} % (${w})" title="confidence ${Math.round(c * 100)} % (${w})"></span>`; }
+
+const sigOf = i => JSON.stringify(payload(i));
+function stateOf(i) { const a = DATA[i], st = S[i]; if (!a || !a.lanes || !st || !st.savedSig) return ""; return sigOf(i) === st.savedSig ? "saved" : "edited"; }
+const STATE_TIP = { saved: "the saved .mid matches what you see", edited: "changed since it was saved: drag or save again" };
+const loopsReady = () => DATA.filter(a => a.lanes).length;
+function markState() {
+  renderList();
+  const el = $("lstatus"), i = G.sel;
+  if (el) { const s = stateOf(i); el.className = "status" + (s === "saved" ? " ok" : ""); el.title = STATE_TIP[s] || "";
+            el.textContent = s === "saved" ? "✓ saved" : s === "edited" ? "● edited since saved" : ""; }
+  renderHeader();
+}
+
+function renderHeader() {
+  const kit = G.kit.split(" /")[0], song = G.mode === "song";
+  $("setsum").textContent = `${kit}${song ? "" : ` · ${G.bars} bar${G.bars === "1" ? "" : "s"}`} · ${G.layout === "tracks" ? "8 tracks" : "1 track"}`;
+  const n = loopsReady();
+  $("saveallt").textContent = n ? `Save all (${n})` : "Save all";
+  $("saveall").disabled = !n;
+  document.body.classList.toggle("view-batch", G.view === "batch" && !song);
+  const k = G.kits[G.kit];
+  if (k) $("kitnotes").textContent = `Kick ${k.kick} · Snare ${k.snare} · C.Hat ${k.chat} · O.Hat ${k.ohat} · Perc ${k.perc} · Clap ${k.clap}`;
+}
+function setMenu(open, refocus = true) {
+  G.menu = open; $("pop").hidden = !open; $("setbtn").setAttribute("aria-expanded", String(open));
+  if (open) $("kit").focus(); else if (refocus) $("setbtn").focus();
+}
 
 function renderList() {
   $("list").innerHTML = DATA.map((a, i) => {
     if (a.busy) return `<div class="item skip"><div class="n">${esc(a.file)}</div><div class="m busy">analysing…</div></div>`;
-    if (a.error) return `<div class="item skip"><div class="n">${esc(a.file)}</div><div class="m err">${esc(a.error)}</div></div>`;
+    if (a.error) return `<div class="item skip" title="${esc(a.error)}"><div class="n">${esc(a.file)}</div><div class="m err">${esc(plainError(a.error))}</div></div>`;
     if (a.skipped) return `<div class="item skip"><div class="n">${esc(a.file)}</div><div class="m">skipped: ${esc(a.skipped)}</div></div>`;
-    const st = S[i], saved = st.saved ? ` · <a class="drag" draggable="true" data-i="${i}" href="${esc(midHref(st))}" download="${esc(st.saved.split("/").pop())}" title="${STATIC ? DRAG_TIP : "drag into Reason"}">saved ⤓</a>` : "";
+    const st = S[i], s = stateOf(i), name = st.saved ? st.saved.split("/").pop() : "";
     const tip = `${a.file}${a.cut && a.cut.value ? " · cut" : ""}`;
-    return `<div class="item ${i === G.sel ? "sel" : ""}" data-i="${i}" title="${esc(tip)}"><div class="n">${esc(a.file)}</div>
-      <div class="m"><span class="dot" style="background:${confColor(Math.min(a.tempo.confidence, a.phase.confidence))}"></span>
-      ${(+a.tempo.value).toFixed(a.tempo.value % 1 ? 2 : 0)} bpm · ${a.bars.value} bar${a.bars.value > 1 ? "s" : ""} · ${a.kind.value === "stem" ? "stem " + a.kind.detail.lane : "mix"}${saved}</div>${flags(a).length ? `<div class="flagm" title="tempo confidence under ${FLAG_TEMPO}: check the tempo and bars (÷2 / ×2)">⚑ ${flags(a).join(" · ")}</div>` : ""}</div>`;
+    const state = s ? `<span class="st ${s}" title="${STATE_TIP[s]}">${s === "saved" ? "✓ saved" : "● edited"}</span>` : "";
+    const fl = flags(a).length ? `<div class="flagm" title="tempo confidence under ${FLAG_TEMPO}: check the tempo and bars (÷2 / ×2)">⚑ ${flags(a).join(" · ")}</div>` : "";
+    const drag = s === "saved" ? `<a class="drag" draggable="true" data-i="${i}" href="${esc(midHref(st))}" download="${esc(name)}" aria-label="Drag ${esc(name)} into Reason" title="drag into Reason">⤓ .mid</a>` : "";
+    return `<div class="itemw"><button class="item ${i === G.sel ? "sel" : ""} ${drag ? "has-drag" : ""}" data-i="${i}" title="${esc(tip)}" ${i === G.sel ? `aria-current="true"` : ""}><div class="n">${esc(a.file)}</div>
+      <div class="m">${conf(Math.min(a.tempo.confidence, a.phase.confidence))}
+      ${(+a.tempo.value).toFixed(a.tempo.value % 1 ? 2 : 0)} bpm · ${a.bars.value} bar${a.bars.value > 1 ? "s" : ""}${a.kind.value === "stem" ? " · stem " + a.kind.detail.lane : ""}${state}</div>${fl}</button>${drag}</div>`;
   }).join("");
-  document.querySelectorAll(".item[data-i]").forEach(el => el.onclick = e => { if (e.target.closest("a")) return; select(+el.dataset.i); });
-  document.querySelectorAll("a.drag").forEach(el => el.addEventListener("dragstart", e => {
-    const st = S[+el.dataset.i], name = st.saved.split("/").pop();
-    const url = STATIC ? (DRAG_DATA ? st.savedData : st.savedUrl) : `${location.origin}/api/mid?path=${encodeURIComponent(st.saved)}`;
-    e.dataTransfer.setData("DownloadURL", `audio/midi:${name}:${url}`);
+  document.querySelectorAll("#list .item[data-i]").forEach(el => {
+    el.onclick = () => select(+el.dataset.i);
+    el.onkeydown = e => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      e.preventDefault();
+      const d = e.key === "ArrowDown" ? 1 : -1;
+      for (let k = +el.dataset.i + d; k >= 0 && k < DATA.length; k += d) if (DATA[k].lanes) {
+        select(k); const nx = document.querySelector(`#list .item[data-i="${k}"]`); if (nx) nx.focus(); return; }
+    };
+  });
+  document.querySelectorAll("#list a.drag").forEach(el => el.addEventListener("dragstart", e => {
+    const i = +el.dataset.i, st = S[i];
+    if (stateOf(i) !== "saved") { e.preventDefault(); return; }
+    e.dataTransfer.setData("DownloadURL", `audio/midi:${st.saved.split("/").pop()}:${dragUrl(st)}`);
   }));
 }
 
-function card(label, val, unit, stp, extra, field, below, noWhy) {
-  const ov = stp.source === "override";
-  const reset = ov ? ` <button class="mini" data-reset="${field}" title="back to the suggestion (${esc(stp.detail && stp.detail.suggested != null ? stp.detail.suggested : "auto")})">↺</button>` : "";
-  return `<div class="card"><div class="k"><span>${label}</span><span>${conf(stp.confidence)}</span></div>
-    <div class="v">${val}<span class="u">${unit}</span>${extra || ""}</div>
-    <div class="why"><span class="chip ${ov ? "override" : ""}">${SRC[stp.source] || stp.source}</span>${reset} ${!noWhy && stp.detail && stp.detail.why ? esc(stp.detail.why) : ""}</div>${below || ""}</div>`;
+function card(label, stp, val, unit, opt = {}) {
+  const c = stp.confidence, ov = stp.source === "override", src = SRC[stp.source] || stp.source;
+  const reset = ov ? `<button class="mini" data-reset="${opt.field}" aria-label="${label}: back to the suggestion" title="back to the suggestion (${esc(stp.detail && stp.detail.suggested != null ? stp.detail.suggested : "auto")})">↺</button>` : "";
+  const why = !opt.noWhy && c < SURE && stp.detail && stp.detail.why ? `<div class="why">${esc(stp.detail.why)}</div>` : "";
+  const act = (opt.act || "") + reset;
+  return `<div class="card ${c < SURE ? "unsure" : ""}"><div class="k">${conf(c)}<span>${label}</span><span class="src ${ov ? "ov" : ""}" title="${esc(src)}">${esc(src)}</span></div>
+    <div class="v">${val}${unit ? `<span class="u">${unit}</span>` : ""}${opt.extra || ""}</div>${act ? `<div class="act">${act}</div>` : ""}${why}${opt.below || ""}</div>`;
 }
 
 function octButtons(a) {
   const b = a.bars.value;
   const half = b <= 1 ? `disabled title="already 1 bar: it can't be halved"` : `title="half time: half the tempo, half the bars (same length)"`;
   const dbl = b >= 16 ? `disabled title="already 16 bars: the most there is"` : `title="double time: twice the tempo, twice the bars (same length)"`;
-  return `<span class="oct"><button class="mini" data-oct="0.5" ${half}>÷2</button><button class="mini" data-oct="2" ${dbl}>×2</button></span>`;
+  return `<button class="mini" data-oct="0.5" aria-label="Half time" ${half}>÷2</button><button class="mini" data-oct="2" aria-label="Double time" ${dbl}>×2</button>`;
 }
 function barAlternatives(a) {
   const c = a.bars.source === "bars" && a.bars.detail && a.bars.detail.candidates;
@@ -139,16 +208,104 @@ function barAlternatives(a) {
   return `<div class="alts"><span class="u">or</span>${c.map(x => `<button class="chip alt" data-cand="${x.bars},${x.bpm}" title="its score: ${Math.max(0, Math.round(x.rel * 100))} % of the best. Click to use it (pins the bars and the tempo).">${x.bars} bar${x.bars > 1 ? "s" : ""} · ${x.bpm}</button>`).join("")}</div>`;
 }
 
+const cutLive = a => ((a.cut.detail || {}).cycles || {}).lanes > 1;
 function cutRow(a) {
-  const c = a.cut, d = c.detail || {}, cyc = d.cycles || {}, on = !!c.value, ov = c.source === "override";
-  const live = (cyc.lanes || 1) > 1;
+  const c = a.cut, d = c.detail || {}, cyc = d.cycles || {}, on = !!c.value, ov = c.source === "override", live = cutLive(a);
   const tip = live ? "keep only hits every 2-bar cycle repeats: for cuts from songs, where bass and synths drift"
-    : `no effect on the grid here: at Bars ${a.out_bars} this ${a.bars.value}-bar loop gives the lanes only one cycle, so there is nothing to compare` +
+    : `no effect on the grid here: at Length ${a.out_bars} this ${a.bars.value}-bar loop gives the lanes only one cycle, so there is nothing to compare` +
       ((cyc.layers || 1) > 1 ? " (the main layers still fold 2-bar cycles)" : "");
-  const reset = ov ? ` <button class="mini" data-cutreset title="back to the default (off)">↺</button>` : "";
-  const chip = d.suggested && !on && live
-    ? ` <button class="chip hint" id="cuthint" title="spectral flatness ${d.flatness} (under 0.45 = tonal). Click to switch it on.">sounds tonal: a cut from a song?</button>` : "";
-  return `<div class="cutrow"><label class="switch ${live ? "" : "dis"} ${ov ? "override" : ""}" title="${esc(tip)}"><input type="checkbox" id="cut" ${on ? "checked" : ""} ${live ? "" : "disabled"}> Cut from a song</label>${reset}${chip}</div>`;
+  const reset = ov ? ` <button class="mini" data-cutreset aria-label="Cut from a song: back to the default (off)" title="back to the default (off)">↺</button>` : "";
+  return `<span><label class="switch ${live ? "" : "dis"} ${ov ? "override" : ""}" title="${esc(tip)}"><input type="checkbox" id="cut" ${on ? "checked" : ""} ${live ? "" : "disabled"}> Cut from a song</label>${reset}</span>`;
+}
+function cutHint(a) {
+  const d = a.cut.detail || {};
+  return d.suggested && !a.cut.value && cutLive(a)
+    ? `<button class="chip hint" id="cuthint" title="spectral flatness ${d.flatness} (under 0.45 = tonal). Click to switch Cut from a song on.">sounds tonal: a cut from a song?</button>` : "";
+}
+
+function swingCard(a) {
+  const sw = swingUsed(a), read = +a.swing.value, off = (a.swing.detail && a.swing.detail.offbeats) || 0;
+  const tip = `${off} off-beats read. At Feel 0 the off-beat sixteenths are written this late when it's applied: a value you typed, or a clear detection (4 % or more off straight, confidence 60 % or more)`;
+  if (sw !== 50)
+    return card("Swing", a.swing, `<input type="number" step="0.5" min="40" max="75" value="${a.swing.value}" data-f="swing" aria-label="Swing, %" title="${esc(tip)}">`, "%",
+                { field: "swing", act: `<button class="mini" data-swing="50" title="write the off-beats straight (pins 50 %)">Straight</button>` });
+  const offer = a.swing.source !== "override" && Math.abs(read - 50) >= 1;
+  const why = offer ? `<div class="why" title="${esc(tip)}">read ${read} %, ${a.swing.confidence < 0.6 ? "not sure enough to apply" : "too close to straight to apply"}</div>` : "";
+  return card("Swing", a.swing, `<span class="big" title="${esc(tip)}">Straight</span>`, "",
+              { field: "swing", noWhy: true, below: why, act: offer ? `<button class="mini accent" data-swing="${read}" title="write the off-beats ${read} % late (pins it)">Use ${read} %</button>` : "" });
+}
+
+function laneShown(i, s, L) {
+  const li = SLOTS.indexOf(s);
+  return li < 5 || !!L[s].from || S[i].exp || (s === "lowperc" && DATA[i].separated);
+}
+function laneSub(i, s, L, H) {
+  const a = DATA[i], st = S[i], lane = L[s], li = SLOTS.indexOf(s);
+  if (lane.moved) return `<div class="from">→ played as ${NAME[lane.moved]}</div>`;
+  let pre = "";
+  if (lane.from) pre = `from the ${NAME[lane.from]} lane`;
+  else if (s === "lowperc" && a.separated) pre = "drumsep's toms stem";
+  else if (li >= 5) pre = st.exp ? "per-hit split" : "";
+  let tm = "";
+  if (li < 5 || ((lane.from || st.exp) && H[s].some(Boolean))) {
+    const r = readout(lane.timing_ms, lane.rel, H[s], sixMs(a));
+    tm = r ? `<span title="${esc(readoutTip(r))}">${fmtPush(r.push)} · ±${r.tight.toFixed(0)}</span>` : `<span title="fewer than 2 hits written: too few to time">—</span>`;
+  }
+  return `<div class="tm">${pre ? esc(pre) + (tm ? " · " : "") : ""}${tm}</div>`;
+}
+function laneCells(i, s, L, H) {
+  const a = DATA[i], st = S[i], lane = L[s], col = css(s);
+  return lane.rel.map((v, k) => {
+    const on = H[s][k] > 0, tm = lane.timing_ms[k];
+    const tip = `${NAME[s]} step ${k + 1}: ${v > 0 ? Math.round(v * 100) + " %" + (tm ? `, ${tm > 0 ? "+" : ""}${tm} ms` : "") + (on ? "" : " (under the threshold)") : "—"}`;
+    const fill = v > 0 ? (on ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v).toFixed(2)}"></div>`
+                             : `<div class="g" style="background:${col};opacity:${(0.4 + 0.45 * v).toFixed(2)}"></div>`) : "";
+    const tick = on && st.feel > 0 ? `<div class="mt" style="left:${(50 + 100 * shapedMs(a, st.feel / 100, k, tm) / sixMs(a)).toFixed(1)}%"></div>` : "";
+    return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${on ? "on" : ""}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
+  }).join("");
+}
+function stripInner(i, s, L) {
+  const lane = L[s], t = thrOf(i, s), col = css(s);
+  const dots = lane.rel.map(v => v > 0 ? `<span class="d" style="left:${(v * 100).toFixed(1)}%;background:${v >= t ? col : css("dim")};opacity:${v >= t ? 1 : .5}"></span>` : "").join("");
+  return `<div class="dimz" style="width:${(t * 100).toFixed(1)}%"></div>${dots}` +
+    (lane.knee > 0 ? `<span class="kn" style="left:${(lane.knee * 100).toFixed(1)}%"></span>` : "") +
+    `<span class="t" style="left:${(t * 100).toFixed(1)}%"></span>`;
+}
+function stripAria(i, s, L) {
+  const v = Math.round(thrOf(i, s) * 100), tr = Math.round(S[i].trim[s] * 100), kn = L[s].knee;
+  return { now: v, text: `${v} %, trim ${tr >= 0 ? "+" : ""}${tr}${kn > 0 ? `, knee ${Math.round(kn * 100)} %` : ""}` };
+}
+const isMuted = (st, s) => st.mute[s] || (Object.values(st.solo).some(Boolean) && !st.solo[s]);
+function laneRow(i, s, L, H) {
+  const st = S[i], kit = G.kits[G.kit] || {}, col = css(s), ar = stripAria(i, s, L);
+  const nm = ROLES[s] ? `<select data-role="${s}" aria-label="${NAME[s]} lane plays as">${ROLES[s].map(o => `<option value="${o}" ${st.roles[s] === o ? "selected" : ""}>${NAME[o]}</option>`).join("")}</select>` : `<span>${NAME[s]}</span>`;
+  return `<tr data-lane="${s}" class="${isMuted(st, s) ? "muted" : ""}"><td class="lname"><div class="nm"><span class="sw" style="background:${col}"></span>${nm}</div><div class="tmw">${laneSub(i, s, L, H)}</div></td>
+    <td class="cellsc"><div class="cells">${laneCells(i, s, L, H)}</div></td>
+    <td class="thr"><div class="strip" role="slider" tabindex="0" data-thr="${s}" aria-label="${NAME[s]} threshold" aria-valuemin="2" aria-valuemax="100" aria-valuenow="${ar.now}" aria-valuetext="${ar.text}"
+      title="${NAME[s]}'s threshold: drag, or ← → (Shift: 5 %). ▲ = the suggested threshold (knee)">${stripInner(i, s, L)}</div></td>
+    <td class="note">${kit[s]} ${noteName(kit[s])}</td>
+    <td class="ms"><button class="${st.mute[s] ? "on" : ""}" data-m="${s}" aria-label="Mute ${NAME[s]}" aria-pressed="${!!st.mute[s]}" title="mute (a muted lane isn't saved)">M</button> <button class="${st.solo[s] ? "on" : ""}" data-s="${s}" aria-label="Solo ${NAME[s]}" aria-pressed="${!!st.solo[s]}" title="solo (preview only)">S</button></td></tr>`;
+}
+const noteCount = (st, H) => Object.entries(H).filter(([s]) => !st.mute[s]).reduce((t, [, r]) => t + r.filter(Boolean).length, 0);
+function countText(i, H) { const a = DATA[i], n = a.lanes.kick.rel.length; return `${(+a.tempo.value).toFixed(2)} bpm · ${n / 16} bar${n > 16 ? "s" : ""} · ${noteCount(S[i], H)} notes`; }
+
+function shapeSay(a, st) {
+  const sw = swingUsed(a);
+  return {
+    dens: st.density === DEFAULT_DENSITY ? "default 72 %" : `default 72 % · threshold ${100 - st.density} % + the lane's trim`,
+    feel: st.feel === 0 ? `on the grid${sw !== 50 ? `, swing ${sw} %` : ""}` : st.feel < 100 ? `${st.feel} % of the loop's push, drag and swing`
+      : st.feel === 100 ? "the loop's own timing" : `the loop's timing, ${st.feel - 100} % stronger (at most 0.45 of a step)`,
+    dyn: st.dyn === 0 ? "every hit at its lane's middle velocity" : st.dyn === 100 ? "velocities as heard" : st.dyn < 100 ? "accents softened" : "accents stronger",
+  };
+}
+function shapeRow(a, st) {
+  const say = shapeSay(a, st);
+  const knob = (id, label, mean, v, max, sayv, tick) => `<div class="knob" id="k-${id}"><div class="top"><label for="${id}">${label}</label><span class="say">${mean}</span><span class="val">${v} %</span></div>
+    <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}">${tick ? `<span class="tick" style="left:calc(${(100 / 150 * 100).toFixed(2)}% - ${(100 / 150 * 16 - 8).toFixed(1)}px)" title="100 %: the loop"></span>` : ""}</div>
+    <div class="say">${sayv}</div></div>`;
+  return `<div class="shape">${knob("dens", "Density", "how many hits become notes", st.density, 100, say.dens, false)}
+    ${knob("feel", "Feel", "quantised → the loop's timing", st.feel, 150, say.feel, true)}
+    ${knob("dyn", "Dynamics", "flat → as heard", st.dyn, 150, say.dyn, true)}</div>`;
 }
 
 function renderMain() {
@@ -156,138 +313,159 @@ function renderMain() {
   if (G.view === "batch") return renderBatch();
   const i = G.sel, main = $("main"), a = DATA[i];
   if (!a || a.busy || a.skipped || a.error) {
-    main.innerHTML = `<div class="empty">${DATA.length ? "Pick a loop on the left." : "Drop drum loops on the left: each one becomes an 8-lane .mid."}</div>`;
+    main.innerHTML = DATA.length ? `<div class="empty"><b>Pick a loop on the left</b></div>`
+      : `<div class="empty"><b>Drop drum loops on the left</b>each one becomes an 8-lane .mid</div>`;
     return;
   }
-  const st = S[i], n = a.lanes.kick.rel.length, kit = G.kits[G.kit] || {};
+  const st = S[i], n = a.lanes.kick.rel.length;
   const { L, H } = hitsOf(i);
   const kind = a.kind.value === "stem" ? "stem:" + a.kind.detail.lane : "mix";
   const opts = [["mix", "Full mix"], ["stem:KICK", "Stem: Kick"], ["stem:SNR", "Stem: Snare / Clap"], ["stem:HAT", "Stem: Hats"], ["stem:PERC", "Stem: Perc"]];
-  let html = `<div class="title"><h2>${esc(a.file)}</h2><span class="sub">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span></div>`;
+  let html = `<div class="titlebar"><h2 title="${esc(a.file)}">${esc(a.file)}</h2><span class="meta">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span>
+    <span class="spacer"></span><span class="status" id="lstatus" role="status"></span>
+    <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: always the MIDI you see now (it saves as you grab it)">${ICON.grip}Drag MIDI</div>
+    <button class="btn" id="saveone">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button></div>`;
   html += `<div class="params">
-    ${card("Tempo", `<input type="number" step="0.01" value="${a.tempo.value}" data-f="bpm">`, "bpm", a.tempo, octButtons(a), "bpm", "",
-           a.tempo.source === "bars")}
-    ${card("Loop length", `<input type="number" min="1" max="16" value="${a.bars.value}" data-f="bars">`, "bars", a.bars,
-           a.bars.source !== "bars" && a.bars.detail && a.bars.detail.bars_raw ? `<span class="u" title="length in bars at this tempo">(${a.bars.detail.bars_raw})</span>` : "", "bars",
-           barAlternatives(a))}
-    ${card("Bar 1 starts at", `<input type="number" value="${a.phase.value}" data-f="rotate">`, "/16", a.phase,
-           `<span style="margin-left:auto"><button class="mini" data-r="-1">−1</button> <button class="mini" data-r="1">+1</button> <button class="mini" data-r="8">½ bar</button></span>`, "rotate")}
-    ${card("Swing", `<input type="number" step="0.5" min="40" max="75" value="${a.swing.value}" data-f="swing">`, "%", a.swing,
-           `<span class="u" style="margin-left:auto" title="At Feel 0 the off-beat sixteenths are written this late when it's applied: a value you typed, or a clear detection (4 % or more off straight)">${swingUsed(a) !== 50 ? "applied" : "straight"} · ${(a.swing.detail && a.swing.detail.offbeats) || 0} off-beats</span>`, "swing")}
-    ${card("Source", `<select data-f="kind">${opts.map(([v, t]) => `<option value="${v}" ${v === kind ? "selected" : ""}>${t}</option>`).join("")}</select>`, "", a.kind,
-           a.kind.detail && a.kind.detail.hint ? `<span class="u">${esc(a.kind.detail.hint)}</span>` : "", "kind", cutRow(a))}
+    ${card("Tempo", a.tempo, `<input type="number" step="0.01" value="${a.tempo.value}" data-f="bpm" aria-label="Tempo, bpm">`, "bpm",
+           { field: "bpm", act: octButtons(a), noWhy: a.tempo.source === "bars" })}
+    ${card("Loop length", a.bars, `<input class="short" type="number" min="1" max="16" value="${a.bars.value}" data-f="bars" aria-label="Loop length, bars">`, "bars",
+           { field: "bars", extra: a.bars.source !== "bars" && a.bars.detail && a.bars.detail.bars_raw ? `<span class="u" title="length in bars at this tempo">(${a.bars.detail.bars_raw})</span>` : "",
+             below: barAlternatives(a) })}
+    ${card("Bar 1 starts", a.phase, `<input class="short" type="number" value="${a.phase.value}" data-f="rotate" aria-label="Bar 1 starts, 16ths in">`, "16ths in",
+           { field: "rotate", act: `<button class="mini" data-r="-1" aria-label="Bar 1 one 16th earlier">−1</button><button class="mini" data-r="1" aria-label="Bar 1 one 16th later">+1</button><button class="mini" data-r="8" aria-label="Bar 1 half a bar on">½ bar</button>` })}
+    ${swingCard(a)}
+    ${card("Source", a.kind, `<select data-f="kind" aria-label="Source">${opts.map(([v, t]) => `<option value="${v}" ${v === kind ? "selected" : ""}>${t}</option>`).join("")}</select>`, "",
+           { field: "kind", noWhy: true, below: (a.kind.detail && a.kind.detail.hint ? `<div class="why">${esc(a.kind.detail.hint)}</div>` : "") + (cutHint(a) ? `<div class="chiprow">${cutHint(a)}</div>` : "") })}
   </div>`;
-  html += `<div class="transport"><button class="play" id="play">${G.playing ? "■" : "▶"}</button>
-    <div class="vol">Loop <input type="range" min="0" max="100" value="${G.vloop}" id="vloop"></div>
-    <div class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi"></div>
-    <div class="grp"><label>MIDI sound</label><div class="seg" id="snd"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
-    <div class="grp"><label>Start</label><div class="seg" id="start"><button data-v="bar1">Bar 1</button><button data-v="loop">Loop start</button></div></div>
-    <div class="grp"><label>Offset</label><input type="number" step="1" value="${a.offset_ms.value}" data-f="offset_ms" style="width:64px" title="fine phase: ms the grid starts after the loop's first sample"><span class="u" style="color:var(--dim)">ms</span></div>
-    <span class="spacer"></span><span style="color:var(--dim)">${(+a.tempo.value).toFixed(2)} bpm · ${n / 16} bar${n > 16 ? "s" : ""} · ${Object.entries(H).filter(([s]) => !st.mute[s]).reduce((t, [, r]) => t + r.filter(Boolean).length, 0)} notes</span></div>`;
-  html += `<div class="gridwrap"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
-    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell)">${k % 4 === 0 ? (k % 16 === 0 ? (k / 16 + 1) : "·") : ""}</div>`).join("") +
-    `</div></td><td class="thr" style="color:var(--faint);font-size:10.5px">strength 0 → 1 · ▲ knee · | threshold</td><td class="note" style="font-size:10.5px">note</td><td></td></tr>`;
-  const anySolo = Object.values(st.solo).some(Boolean);
-  [...SLOTS].reverse().forEach(s => { const li = SLOTS.indexOf(s);
-    if (li === 4) html += `<tr class="sep"><td colspan="5"><div class="rule"></div></td></tr>`;
-    const lane = L[s], col = css(s), t = thrOf(i, s), muted = st.mute[s] || (anySolo && !st.solo[s]);
-    let name = `<div class="nm"><span class="sw" style="background:${col}"></span>`;
-    name += ROLES[s] ? `<select data-role="${s}">${ROLES[s].map(o => `<option value="${o}" ${st.roles[s] === o ? "selected" : ""}>${NAME[o]}</option>`).join("")}</select>` : `<span>${NAME[s]}</span>`;
-    name += `</div>`;
-    if (lane.moved) name += `<div class="from">→ played as ${NAME[lane.moved]}</div>`;
-    else if (lane.from) name += `<div class="from">from the ${NAME[lane.from]} lane</div>`;
-    else if (s === "lowperc" && a.separated) name += `<div class="from">drumsep's toms stem</div>`;
-    else if (li >= 5) name += `<div class="from">${st.exp ? "per-hit split (experimental)" : "set by a role below"}</div>`;
-    if (!lane.moved && (li < 5 || ((lane.from || st.exp) && H[s].some(Boolean)))) {
-      const r = readout(lane.timing_ms, lane.rel, H[s], sixMs(a));
-      name += `<div class="tm" title="${esc(READOUT_TIP)}">${r ? `${fmtPush(r.push)} · ±${r.tight.toFixed(0)} ms · ${r.swing != null ? "swing " + r.swing.toFixed(0) + " %" : "no swing read"}` : "too few hits to time"}</div>`;
-    }
-    html += `<tr style="${muted ? "opacity:.45" : ""}"><td class="lname">${name}</td><td><div class="cells">` +
-      lane.rel.map((v, k) => {
-        const on = H[s][k] > 0, tm = lane.timing_ms[k];
-        const tip = `${NAME[s]} step ${k + 1}: ${v > 0 ? Math.round(v * 100) + " %" + (tm ? `, ${tm > 0 ? "+" : ""}${tm} ms` : "") : "—"}`;
-        const fill = v > 0 ? (on ? `<div class="f" style="background:${col};opacity:${(0.25 + 0.75 * v).toFixed(2)}"></div>`
-                                 : `<div class="g" style="background:${col};opacity:${(0.35 + 0.5 * v).toFixed(2)}"></div>`) : "";
-        const tick = on && st.feel > 0 ? `<div class="mt" style="left:${(50 + 100 * shapedMs(a, st.feel / 100, k, tm) / sixMs(a)).toFixed(1)}%"></div>` : "";
-        return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${v > 0 ? (on ? "on" : "off") : ""}" data-k="${k}" title="${tip}">${fill}${tick}<div class="ph"></div></div>`;
-      }).join("") + `</div></td>`;
-    const dots = lane.rel.map(v => v > 0 ? `<span class="d" style="left:${(v * 100).toFixed(1)}%;background:${v >= t ? col : css("faint")}"></span>` : "").join("");
-    html += `<td class="thr"><div class="strip" title="drag: this lane's threshold (trim ${st.trim[s] >= 0 ? "+" : ""}${Math.round(st.trim[s] * 100)})"><div class="dim" style="width:${(t * 100).toFixed(1)}%"></div>${dots}` +
-      (lane.knee > 0 ? `<span class="kn" style="left:${(lane.knee * 100).toFixed(1)}%" title="suggested threshold (knee) ${Math.round(lane.knee * 100)} %"></span>` : "") +
-      `<span class="t" style="left:${(t * 100).toFixed(1)}%"></span><input type="range" min="2" max="100" value="${Math.round(t * 100)}" data-thr="${s}"></div></td>`;
-    html += `<td class="note">${kit[s]} ${noteName(kit[s])}</td><td class="ms"><button class="${st.mute[s] ? "on" : ""}" data-m="${s}" title="mute (a muted lane isn't saved)">M</button> <button class="${st.solo[s] ? "on" : ""}" data-s="${s}" title="solo (preview only)">S</button></td></tr>`;
+  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${G.playing ? ICON.stop : ICON.play}</button>
+    <label class="vol">Loop <input type="range" min="0" max="100" value="${G.vloop}" id="vloop" aria-label="Loop volume"></label>
+    <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
+    <div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
+    <div class="tgrp"><span id="startl">From</span><div class="seg" id="start" role="group" aria-labelledby="startl"><button data-v="bar1">Bar 1</button><button data-v="loop">Loop start</button></div></div>
+    <span class="spacer"></span><span class="count" id="count">${countText(i, H)}</span></div>`;
+  html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
+    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell);flex:none">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
+    `</div></td><td class="thr">threshold</td><td class="note">note</td><td></td></tr>`;
+  const folded = ["lowperc", "cymbal", "clap"].filter(s => !laneShown(i, s, L));
+  if (folded.length) html += `<tr class="rolesline"><td colspan="5"><div class="rl"><span class="chipline">${[...folded].reverse().map(s => `<span class="ch"><span class="dot" style="background:var(--${s})"></span>${NAME[s]}</span>`).join("")}</span>
+    <span>empty: fill ${folded.length > 1 ? "them" : "it"} from the ${folded.map(s => ({ clap: "Snare", cymbal: "Open Hat", lowperc: "Perc" }[s])).reverse().join(", ").replace(/, ([^,]*)$/, " or $1")} menu${folded.length > 1 ? "s" : ""}</span></div></td></tr>`;
+  [...SLOTS].reverse().forEach(s => {
+    if (s === "perc") html += `<tr class="sep"><td colspan="5"><div class="rule"></div></td></tr>`;
+    if (laneShown(i, s, L)) html += laneRow(i, s, L, H);
   });
-  html += `</table>
-    <div class="density"><div class="big"><b>DENSITY</b><input type="range" min="0" max="100" value="${st.density}" id="dens"><span class="val">${st.density} %</span></div>
-      <button class="btn" id="knees" title="set every lane's threshold to its knee">Snap to knees</button>
-      <button class="btn" id="resettrims">Reset trims</button>
-      <label class="switch" title="Split Snare→Clap, Open Hat→Ride/Crash, Perc→Low Perc per hit. Weak on real loops (gate A)."><input type="checkbox" id="exp" ${st.exp ? "checked" : ""}> Per-hit splits (experimental)</label></div>
-    ${shapeKnobs(a, st)}
-    <div class="legend"><span><span class="lg" style="background:var(--kick)"></span>shade = level (velocity)</span>
-      <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
-      <span><span class="lg" style="background:#262a30;position:relative"><span style="position:absolute;left:4px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--kick);opacity:.6"></span></span>heard, but under the threshold: not written</span>
-      <span>DENSITY 72 % ≈ Picoplex's map floor (26 of 93); the threshold is 1 − DENSITY + the lane's trim</span></div></div>`;
-  if (STATIC) html += `<div class="foot">Save downloads <code>&lt;loop&gt;.mid</code>, Save all one <code>loop2midi-mids.zip</code>; drag a saved one from the list into Reason. Your edits to each loop are kept in this browser
-    (clearing the site's data loses them): <u id="sheetexp2">export the sheet</u> to keep them, and import it here or into the local loop2midi.</div>`;
-  else html += `<div class="foot"><div class="grp"><label>Output folder</label><input type="text" id="outdir" value="${esc(G.outdir)}" style="width:360px"> <button class="mini" id="reveal">Reveal in Finder</button>
-    <span style="margin-left:10px">Save writes <code>&lt;loop&gt;.mid</code> there; drag a saved file from the list into Reason. Per-loop settings live in <code>loop2midi-sheet.tsv</code> in that folder.</span></div></div>`;
+  html += `</table></div>${shapeRow(a, st)}
+    <div class="more ${G.more ? "open" : ""}" id="more"><button class="tog" id="tog" aria-expanded="${G.more}" aria-controls="adv">${G.more ? "▾" : "▸"} More: trims, splits, fine offset</button>
+      <div class="adv" id="adv"><button class="btn" id="knees" title="set every lane's threshold to its knee (▲)">Snap to knees</button>
+        <button class="btn" id="resettrims" title="every lane back to DENSITY alone">Reset trims</button>
+        <label class="check" title="Split Snare→Clap, Open Hat→Ride/Crash, Perc→Low Perc per hit. Weak on real loops."><input type="checkbox" id="exp" ${st.exp ? "checked" : ""}> Per-hit splits (experimental)</label>
+        <label class="vol" title="fine phase: ms the grid starts after the loop's first sample">Offset <input type="number" step="1" value="${a.offset_ms.value}" data-f="offset_ms" aria-label="Offset, ms"> ms</label>
+        ${a.offset_ms.source === "override" ? `<button class="mini" data-reset="offset_ms" aria-label="Offset: back to the suggestion">↺</button>` : ""}
+        ${cutRow(a)}</div>
+      <div class="legend"><span><span class="lg" style="background:var(--kick)"></span>shade = level (velocity)</span>
+        <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
+        <span><span class="lg heard"><span></span></span>heard, but under the threshold: not written</span>
+        <span>▲ the suggested threshold (knee)</span><span>a muted lane isn't saved; solo is for the preview only</span></div></div></div>`;
   main.innerHTML = html;
   wire();
+  markState();
 }
 
-function shapeKnobs(a, st) {
-  const sw = swingUsed(a);
-  const feelSay = st.feel === 0 ? `on the grid${sw !== 50 ? `, swing ${sw} %` : ""}` : st.feel < 100 ? `${st.feel} % of the loop's push, drag and swing`
-    : st.feel === 100 ? "the loop's own timing" : `the loop's timing, ${st.feel - 100} % stronger (at most 0.45 of a step)`;
-  const dynSay = st.dyn === 0 ? "every hit at its lane's middle velocity" : st.dyn === 100 ? "velocities as heard" : st.dyn < 100 ? "accents softened" : "accents stronger";
-  const knob = (id, label, v, m0, say) => `<div class="knob"><b>${label}</b><span class="rng"><input type="range" min="0" max="150" value="${v}" id="${id}">` +
-    `<span class="mark" style="left:2%">${m0}</span><span class="mark" style="left:66.7%">loop</span><span class="mark" style="left:98%">+50 %</span></span>` +
-    `<span class="val">${v} %</span><span class="say">${say}</span></div>`;
-  return `<div class="shape">${knob("feel", "FEEL", st.feel, "quantised", feelSay)}${knob("dyn", "DYNAMICS", st.dyn, "flat", dynSay)}</div>`;
+function patchRows(i) {
+  if (i !== G.sel || !$("count")) return;
+  const st = S[i], { L, H } = hitsOf(i);
+  document.querySelectorAll("tr[data-lane]").forEach(tr => {
+    const s = tr.dataset.lane;
+    tr.querySelector(".cells").innerHTML = laneCells(i, s, L, H);
+    tr.querySelector(".tmw").innerHTML = laneSub(i, s, L, H);
+    const sp = tr.querySelector(".strip"), ar = stripAria(i, s, L);
+    sp.innerHTML = stripInner(i, s, L); sp.setAttribute("aria-valuenow", ar.now); sp.setAttribute("aria-valuetext", ar.text);
+    tr.classList.toggle("muted", isMuted(st, s));
+  });
+  $("count").textContent = countText(i, H);
+  const say = shapeSay(DATA[i], st);
+  for (const [id, v] of [["dens", st.density], ["feel", st.feel], ["dyn", st.dyn]]) {
+    const k = $("k-" + id); if (!k) continue;
+    k.querySelector(".val").textContent = `${v} %`; k.querySelector(":scope > .say").textContent = say[id];
+  }
+  markState();
 }
+
+function rerender(sel) { renderMain(); const el = sel && document.querySelector(sel); if (el) el.focus({ preventScroll: true }); }
 
 function setSeg(id, val, cb) {
   const el = $(id); if (!el) return;
-  el.querySelectorAll("button").forEach(b => { b.classList.toggle("on", b.dataset.v === String(val)); b.onclick = () => cb(b.dataset.v); });
+  el.querySelectorAll("button").forEach(b => { const on = b.dataset.v === String(val); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); b.onclick = () => cb(b.dataset.v); });
+}
+
+function wireStrip(el, i) {
+  const s = el.dataset.thr, st = S[i];
+  const set = v => { v = Math.max(2, Math.min(100, Math.round(v))); st.trim[s] = v / 100 - (1 - st.density / 100); patchRows(i); };
+  const at = e => { const r = el.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+  el.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); el.focus({ preventScroll: true }); el.setPointerCapture(e.pointerId); at(e); });
+  el.addEventListener("pointermove", e => { if (el.hasPointerCapture(e.pointerId)) at(e); });
+  el.addEventListener("pointerup", e => { if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); });
+  el.addEventListener("keydown", e => {
+    const v = Math.round(thrOf(i, s) * 100), step = e.shiftKey ? 5 : 1;
+    const to = { ArrowLeft: v - step, ArrowDown: v - step, ArrowRight: v + step, ArrowUp: v + step, PageDown: v - 10, PageUp: v + 10, Home: 2, End: 100 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault(); set(to);
+  });
+}
+
+function wireDrag(i) {
+  const el = $("dragmidi");
+  el.addEventListener("pointerdown", () => { if (stateOf(i) !== "saved") save(i, true).catch(e => fail(e, "Save")); });
+  el.addEventListener("dragstart", e => {
+    const st = S[i];
+    if (stateOf(i) !== "saved") { e.preventDefault(); toast("Saving the .mid: drag again in a moment", "bad"); return; }
+    const name = st.saved.split("/").pop();
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("DownloadURL", `audio/midi:${name}:${dragUrl(st)}`);
+    e.dataTransfer.setData("text/uri-list", dragUrl(st));
+  });
+  el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); saveOne(); } });
 }
 
 function wire() {
   const i = G.sel, st = S[i], a = DATA[i];
-  document.querySelectorAll("[data-role]").forEach(el => el.onchange = () => { st.roles[el.dataset.role] = el.value; renderMain(); });
-  document.querySelectorAll("[data-thr]").forEach(el => el.oninput = () => { st.trim[el.dataset.thr] = +el.value / 100 - (1 - st.density / 100); renderMain(); });
-  document.querySelectorAll("[data-m]").forEach(el => el.onclick = () => { st.mute[el.dataset.m] = !st.mute[el.dataset.m]; renderMain(); });
-  document.querySelectorAll("[data-s]").forEach(el => el.onclick = () => { st.solo[el.dataset.s] = !st.solo[el.dataset.s]; renderMain(); });
-  document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => edit(i, { [el.dataset.f]: el.value }));
+  document.querySelectorAll("[data-role]").forEach(el => el.onchange = () => { st.roles[el.dataset.role] = el.value; rerender(`[data-role="${el.dataset.role}"]`); });
+  document.querySelectorAll(".strip[data-thr]").forEach(el => wireStrip(el, i));
+  document.querySelectorAll("[data-m]").forEach(el => el.onclick = () => { st.mute[el.dataset.m] = !st.mute[el.dataset.m]; rerender(`[data-m="${el.dataset.m}"]`); });
+  document.querySelectorAll("[data-s]").forEach(el => el.onclick = () => { st.solo[el.dataset.s] = !st.solo[el.dataset.s]; rerender(`[data-s="${el.dataset.s}"]`); });
+  document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => edit(i, { [el.dataset.f]: el.value }, `[data-f="${el.dataset.f}"]`));
   document.querySelectorAll("[data-reset]").forEach(el => el.onclick = () => {
     const f = el.dataset.reset; edit(i, f === "bpm" || f === "bars" ? { bpm: "auto", bars: "auto" } : { [f]: "auto" }); });
   document.querySelectorAll("[data-oct]").forEach(el => el.onclick = () => { const m = +el.dataset.oct, b = a.bars.value * m;
-    edit(i, Number.isInteger(b) && b >= 1 ? { bpm: (a.tempo.value * m).toFixed(2), bars: b } : { bpm: (a.tempo.value * m).toFixed(2), bars: "auto" }); });
+    edit(i, Number.isInteger(b) && b >= 1 ? { bpm: (a.tempo.value * m).toFixed(2), bars: b } : { bpm: (a.tempo.value * m).toFixed(2), bars: "auto" }, `[data-oct="${el.dataset.oct}"]`); });
   document.querySelectorAll("[data-cand]").forEach(el => el.onclick = () => { const [b, t] = el.dataset.cand.split(","); edit(i, { bars: b, bpm: t }); });
-  $("feel").oninput = e => { st.feel = +e.target.value; renderMain(); $("feel").focus(); };
-  $("dyn").oninput = e => { st.dyn = +e.target.value; renderMain(); $("dyn").focus(); };
-  document.querySelectorAll("[data-r]").forEach(el => el.onclick = () => edit(i, { rotate: (((a.phase.value + +el.dataset.r) % 32) + 32) % 32 }));
-  const dens = $("dens"); dens.oninput = () => { st.density = +dens.value; renderMain(); $("dens").focus(); };
-  $("cut").onchange = e => edit(i, { cut: e.target.checked ? "1" : "0" });
+  document.querySelectorAll("[data-swing]").forEach(el => el.onclick = () => edit(i, { swing: el.dataset.swing }));
+  document.querySelectorAll("[data-r]").forEach(el => el.onclick = () => edit(i, { rotate: (((a.phase.value + +el.dataset.r) % 32) + 32) % 32 }, `[data-r="${el.dataset.r}"]`));
+  $("dens").oninput = e => { st.density = +e.target.value; patchRows(i); };
+  $("feel").oninput = e => { st.feel = +e.target.value; patchRows(i); };
+  $("dyn").oninput = e => { st.dyn = +e.target.value; patchRows(i); };
+  $("cut").onchange = e => edit(i, { cut: e.target.checked ? "1" : "0" }, "#cut");
   if ($("cuthint")) $("cuthint").onclick = () => edit(i, { cut: "1" });
   document.querySelectorAll("[data-cutreset]").forEach(el => el.onclick = () => edit(i, { cut: "auto" }));
-  $("exp").onchange = e => { st.exp = e.target.checked; renderMain(); };
-  $("knees").onclick = () => { const L = slots(i); for (const s of SLOTS) if (L[s].knee > 0) st.trim[s] = L[s].knee - (1 - st.density / 100); renderMain(); };
-  $("resettrims").onclick = () => { for (const s of SLOTS) st.trim[s] = 0; renderMain(); };
+  $("exp").onchange = e => { st.exp = e.target.checked; rerender("#exp"); };
+  $("knees").onclick = () => { const L = slots(i); for (const s of SLOTS) if (L[s].knee > 0) st.trim[s] = L[s].knee - (1 - st.density / 100); patchRows(i); };
+  $("resettrims").onclick = () => { for (const s of SLOTS) st.trim[s] = 0; patchRows(i); };
+  $("tog").onclick = () => { G.more = !G.more; store.set("l2m.more", G.more ? "1" : "0");
+    $("more").classList.toggle("open", G.more); $("tog").setAttribute("aria-expanded", String(G.more)); $("tog").textContent = `${G.more ? "▾" : "▸"} More: trims, splits, fine offset`; };
   $("play").onclick = togglePlay;
   $("vloop").oninput = e => { G.vloop = +e.target.value; if (loopGain) loopGain.gain.value = G.vloop / 100; };
   $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
-  setSeg("snd", G.snd, v => { G.snd = v; renderMain(); });
-  setSeg("start", G.start, v => { G.start = v; restart(); renderMain(); });
-  if (STATIC) { $("sheetexp2").onclick = exportSheet; return; }
-  $("outdir").onchange = async e => { try { G.outdir = (await api("/api/config", { outdir: e.target.value })).outdir; } catch (err) { alert(err.message); } renderMain(); };
-  $("reveal").onclick = () => api("/api/reveal", { path: S[i].saved || G.outdir });
+  const sndSeg = v => { G.snd = v; setSeg("snd", G.snd, sndSeg); };
+  const startSeg = v => { G.start = v; setSeg("start", G.start, startSeg); restart(); };
+  setSeg("snd", G.snd, sndSeg); setSeg("start", G.start, startSeg);
+  $("saveone").onclick = saveOne;
+  wireDrag(i);
 }
 
-async function edit(i, row) {
+async function edit(i, row, refocus) {
   try {
     const a = await api("/api/analyse", { id: DATA[i].id, row, out_bars: +G.bars, separate: G.sep });
-    DATA[i] = a; renderAll(); restart();
-  } catch (e) { alert(e.message); }
+    DATA[i] = a; renderList(); if (i === G.sel) rerender(refocus); restart();
+  } catch (e) { fail(e); }
 }
 
 async function reanalyseAll() {
@@ -335,14 +513,36 @@ function payload(i) {
            ui: { roles: st.roles, density: st.density, trims: st.trim, exp: st.exp, feel: st.feel, dyn: st.dyn } };
 }
 async function save(i, quiet = false) {
-  const r = await api("/api/save", payload(i));
-  S[i].saved = r.path;
-  if (STATIC) { S[i].savedUrl = r.url; S[i].savedData = r.data; if (!quiet) downloadUrl(r.url, r.name); }
-  renderList();
+  const p = payload(i), sig = JSON.stringify(p);
+  const r = await api("/api/save", p);
+  const st = S[i];
+  st.saved = r.path; st.savedSig = sig;
+  if (STATIC) { st.savedUrl = r.url; st.savedData = r.data; if (!quiet) downloadUrl(r.url, r.name); }
+  markState();
   return r;
+}
+async function saveOne() {
+  const i = G.sel; if (i < 0 || !DATA[i] || !DATA[i].lanes) return;
+  try { const r = await save(i); const name = esc((r.name || r.path).split("/").pop());
+        toast(STATIC ? `Downloaded <b>${name}</b>` : `Saved <b>${name}</b> · drag it into Reason`, "ok", r.path); }
+  catch (e) { fail(e, "Save"); }
+}
+async function saveAll() {
+  const got = [];
+  for (let i = 0; i < DATA.length; i++) if (DATA[i].lanes) try { got.push(await save(i, STATIC)); } catch (e) { return fail(e, `Save ${DATA[i].file}`); }
+  if (!got.length) return;
+  if (!STATIC) return toast(`Saved ${got.length} .mid file${got.length === 1 ? "" : "s"}`, "ok", G.outdir);
+  if (got.length === 1) { downloadUrl(got[0].url, got[0].name); return toast(`Downloaded <b>${esc(got[0].name)}</b>`); }
+  const b = await backend(), seen = new Map();
+  b.downloadZip("loop2midi-mids.zip", got.map(r => {
+    const n = (seen.get(r.name) || 0) + 1; seen.set(r.name, n);
+    return { path: n > 1 ? r.name.replace(/\.mid$/, ` (${n}).mid`) : r.name, bytes: b.midBytes(r.path) };
+  }));
+  toast(`Downloaded <b>loop2midi-mids.zip</b> · ${got.length} .mid files`);
 }
 
 let ctx, timer, nextT, stepI, src, loopGain;
+const PH = new Set();
 G.vloop = 80; G.vmidi = 70; G.snd = "kit"; G.start = "bar1";
 const DEC = { kick: .35, snare: .18, clap: .2, chat: .05, ohat: .35, cymbal: 1.2, perc: .12, lowperc: .3 };
 const CLICK = { kick: 220, snare: 440, chat: 1760, ohat: 1320, perc: 660, clap: 520, cymbal: 2400, lowperc: 330 };
@@ -364,14 +564,19 @@ async function buffer(i) {
   if (!S[i].buffer) S[i].buffer = await ctx.decodeAudioData(await audioBytes(DATA[i].id));
   return S[i].buffer;
 }
-function stop() { clearInterval(timer); if (src) { try { src.stop(); } catch (e) { } src = null; }
-  document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play")); }
+function stop() {
+  clearInterval(timer); timer = null;
+  for (const t of PH) clearTimeout(t); PH.clear();
+  if (src) { try { src.stop(); } catch (e) { } src = null; }
+  document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
+}
 async function start() {
   const i = G.sel, a = DATA[i]; if (!a || !a.lanes) return;
   ctx = ctx || new AudioContext();
+  if (ctx.state === "suspended") ctx.resume();
   if (!noiseBuf) { noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; }
   const buf = await buffer(i);
-  if (!G.playing || G.sel !== i) return;
+  if (!G.playing || G.sel !== i || timer) return;
   const six = 60 / a.tempo.value / 4, n = a.lanes.kick.rel.length;
   const loopLen = Math.min(buf.duration, a.bars.value * 16 * six);
   const t0 = ctx.currentTime + .08;
@@ -382,7 +587,7 @@ async function start() {
   nextT = t0; stepI = G.start === "bar1" ? 0 : ((n - (a.phase.value % n)) % n);
   if (G.start !== "bar1") nextT += a.offset_ms.value / 1000;
   timer = setInterval(() => {
-    if (G.sel !== i || !DATA[i].lanes) return;
+    if (G.sel !== i || !DATA[i].lanes || !G.playing) return;
     const st = S[i], { L, H } = hitsOf(i), anySolo = Object.values(st.solo).some(Boolean);
     const lv = Object.fromEntries(SLOTS.map(s => [s, shapedLevels(H[s], st.dyn / 100)]));
     while (nextT < ctx.currentTime + .12) {
@@ -392,14 +597,25 @@ async function start() {
         voice(s, Math.max(ctx.currentTime, nextT + dt), 40 + Math.floor(lv[s][k] * 87 / 93));
       }
       const at = nextT;
-      setTimeout(() => { document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
+      const t = setTimeout(() => { PH.delete(t); if (!G.playing) return;
+        document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
         document.querySelectorAll(`.c[data-k="${k}"]`).forEach(c => c.classList.add("play")); }, Math.max(0, (at - ctx.currentTime) * 1000));
+      PH.add(t);
       nextT += six; stepI++;
     }
   }, 25);
 }
-function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); renderMain(); }
+function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = G.playing ? ICON.stop : ICON.play; b.setAttribute("aria-label", `${G.playing ? "Stop" : "Play"} (Space)`); }
+function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); setPlayButton(); }
 function restart() { if (G.playing) { stop(); start(); } }
+document.addEventListener("keydown", ev => {
+  if (ev.key !== " " || G.mode !== "loops" || G.view !== "loop" || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const t = ev.target;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable) return;
+  if (t.closest && t.closest("button, a, [role=button], [role=slider]") && t.matches(":focus-visible") && t.id !== "play") return;
+  if (!DATA[G.sel] || !DATA[G.sel].lanes) return;
+  ev.preventDefault(); togglePlay();
+});
 
 const B = { folder: "", items: [], sub: true, knees: false, overwrite: false, busy: "", res: null };
 const isAudio = n => /\.(wav|mp3|aif|aiff|flac)$/i.test(n) && !n.split("/").pop().startsWith(".");
@@ -426,6 +642,7 @@ async function onDrop(ev) {
 }
 function openBatch(folder, items) {
   Object.assign(B, { folder: folder || "", items: (items || []).filter(o => isAudio(o.rel)), busy: "", res: null });
+  if (G.playing) togglePlay();
   G.view = "batch"; renderAll();
 }
 const batchItems = () => B.items.filter(o => B.sub || !o.rel.includes("/"));
@@ -438,11 +655,11 @@ function renderBatch() {
       <label>Folder</label><div>${B.folder ? `<b>${esc(B.folder)}</b> · ${items.length} loop${items.length === 1 ? "" : "s"}` : "none yet: drop a folder on the left, or"} <button class="mini" id="batchpick">${B.folder ? "another folder…" : "choose a folder…"}</button>
         ${nsub ? `<label class="switch inl"><input type="checkbox" id="bsub" ${B.sub ? "checked" : ""}> subfolders too (${nsub})</label>` : ""}</div>
       <label>Writes to</label><div><code>${esc(where)}</code>: one <code>&lt;loop&gt;.mid</code> each (subfolders mirrored), <code>loop2midi-sheet.tsv</code>, <code>loop2midi-report.tsv</code></div>
-      <label>With</label><div>Kit <b>${esc(G.kit)}</b> · Bars <b>${G.bars}</b> · <b>${G.layout === "tracks" ? "8 tracks" : "1 track"}</b> · DENSITY <b>${DEFAULT_DENSITY} %</b>
+      <label>With</label><div>Kit <b>${esc(G.kit)}</b> · Length <b>${G.bars} bar${G.bars === "1" ? "" : "s"}</b> · <b>${G.layout === "tracks" ? "8 tracks" : "1 track"}</b> · Density <b>${DEFAULT_DENSITY} %</b>
         <label class="switch inl" title="each lane's threshold at its knee, like Snap to knees"><input type="checkbox" id="bknees" ${B.knees ? "checked" : ""}> each lane at its knee</label>
-        · Feel <b>0 %</b> · Dynamics <b>100 %</b>${G.sep ? " · drumsep first" : ""}<div class="hint">A loop's own settings in the sheet (from an earlier fix) win over these.</div></div>
+        · Feel <b>0 %</b> · Dynamics <b>100 %</b>${G.sep ? " · drumsep first" : ""}<div class="hint">Kit, Length and Tracks are in the Export menu. A loop's own settings in the sheet (from an earlier fix) win over these.</div></div>
       <label>Existing .mid</label><div><label class="switch inl"><input type="checkbox" id="bover" ${B.overwrite ? "checked" : ""}> overwrite</label> <span class="hint">(off: a loop whose .mid is already there is kept and listed)</span></div>
-      <label></label><div><button class="btn primary" id="batchrun" ${!items.length || B.busy ? "disabled" : ""}>Run batch</button> <button class="btn" id="batchback">Back to the loop</button> <span class="hint">${esc(B.busy)}</span></div>
+      <label></label><div><button class="btn primary" id="batchrun" ${!items.length || B.busy ? "disabled" : ""}>Run batch</button> <button class="btn" id="batchback">Back to the loop</button> <span class="hint" role="status">${esc(B.busy)}</span></div>
     </div>`;
   if (r) {
     const fl = r.rows.filter(x => x.flags);
@@ -450,13 +667,13 @@ function renderBatch() {
       <span class="${fl.length ? "low" : ""}"><b>${fl.length}</b> flagged for a look</span>
       ${fl.length ? `<button class="btn" id="openflag">Open the ${fl.length} flagged in the list</button>` : ""}
       ${STATIC ? `<span class="hint">in ${esc(r.dest)}</span>` : `<button class="mini" id="revealrep">Reveal the report</button>`}</div>
-    <table class="rep"><tr><th>loop</th><th>bpm</th><th>bars</th><th>from</th><th>bar 1</th><th>swing</th><th>source</th><th>notes</th><th>check</th></tr>` +
+    <div class="repwrap"><table class="rep"><tr><th>loop</th><th>bpm</th><th>bars</th><th>from</th><th>bar 1</th><th>swing</th><th>source</th><th>notes</th><th>check</th></tr>` +
       r.rows.map(x => { const name = esc(x.subfolder ? x.subfolder + "/" + x.file : x.file);
-        if (x.status === "skipped") return `<tr class="flag"><td>${name}</td><td colspan="7" class="dim">${esc(x.mid)}</td><td class="fl">⚑ skipped</td></tr>`;
+        if (x.status === "skipped") return `<tr class="flag"><td>${name}</td><td colspan="7" class="dim" title="${esc(x.mid)}">${esc(plainError(x.mid))}</td><td class="fl">⚑ skipped</td></tr>`;
         const check = (x.flags ? `<span class="fl">⚑ ${esc(x.flags)}</span> ` : "") + (x.notes ? `<span class="dim">${esc(x.notes)}</span>` : "") || `<span class="okk">ok</span>`;
         return `<tr class="${x.flags ? "flag" : ""}"><td title="${esc(x.mid)}">${name}${x.status === "kept" ? ` <span class="dim">(kept)</span>` : ""}</td><td>${(+x.bpm).toFixed(2)} ${conf(x.bpm_conf)}</td><td>${x.bars}</td>
           <td class="dim">${SRC[x.bpm_source] || x.bpm_source}</td><td>${x.bar1} ${conf(x.bar1_conf)}</td><td>${x.swing} %</td><td>${esc(x.source)}</td><td>${x.n_total}</td><td>${check}</td></tr>`; }).join("") +
-      `</table>`;
+      `</table></div>`;
   }
   if (STATIC) html += `<div class="files">Flagged = tempo confidence under ${FLAG_TEMPO}, or skipped. "Bar 1 unsure" and "sounds tonal" are notes.
     ${G.canPick ? "Run asks for a folder to write into (it makes <code>&lt;folder&gt;/</code> inside it)." : "This browser can't write into a folder, so the batch downloads a zip."}
@@ -490,13 +707,13 @@ async function runBatch() {
       settings: { kit: G.kit, out_bars: +G.bars, layout: G.layout, density: DEFAULT_DENSITY, knees: B.knees, feel: 0, dyn: 100,
                   separate: G.sep, overwrite: B.overwrite } });
     B.busy = "";
-  } catch (e) { B.busy = "failed: " + e.message; }
+  } catch (e) { B.busy = "failed: " + plainError(e.message); }
   renderBatch();
 }
 
 async function openFlagged() {
   const r = B.res, fl = r.rows.filter(x => x.flags);
-  if (!STATIC) try { G.outdir = (await api("/api/config", { outdir: r.dest })).outdir; } catch (e) { return alert(e.message); }
+  if (!STATIC) try { setOutdir((await api("/api/config", { outdir: r.dest })).outdir); } catch (e) { return fail(e); }
   G.view = "loop";
   const first = DATA.length;
   for (const x of fl) {
@@ -510,50 +727,62 @@ async function openFlagged() {
   renderAll(); restart();
 }
 
-function select(i) { G.sel = i; G.view = "loop"; renderAll(); restart(); }
-function renderAll() { if (G.mode === "song") return renderSong(); renderList(); renderMain(); }
+function setOutdir(d) {
+  if (d !== G.outdir) for (const st of S) { st.saved = null; st.savedSig = null; }
+  G.outdir = d; $("outdir").value = d || "";
+}
 
-function exportSheet() { backend().then(b => b.exportSheet()); }
+function select(i) { G.sel = i; G.view = "loop"; renderAll(); restart(); }
+function renderAll() { renderHeader(); if (G.mode === "song") return renderSong(); renderList(); renderMain(); }
+
+function exportSheet() { backend().then(b => b.exportSheet()).then(() => toast("Downloaded <b>loop2midi-sheet.tsv</b>")).catch(e => fail(e, "Export")); }
+async function importSheet(f) {
+  try {
+    const n = await (await backend()).importSheet(f);
+    let k = 0;
+    for (let i = 0; i < DATA.length; i++) {
+      if (!DATA[i].lanes) continue;
+      const a = await api("/api/analyse", { id: DATA[i].id, out_bars: +G.bars, separate: G.sep });
+      const buf = S[i].buffer; DATA[i] = a; S[i] = newState(a); S[i].buffer = buf; k++;
+    }
+    renderAll(); restart();
+    toast(`Read ${n} loop${n === 1 ? "" : "s"} from <b>${esc(f.name)}</b>${k ? ` · ${k} open loop${k === 1 ? "" : "s"} updated` : ""}`);
+  } catch (e) { fail(e, "Import"); }
+}
 
 async function init() {
   if (STATIC) {
     document.body.classList.add("static");
     $("sheetexp").onclick = exportSheet;
     $("sheetimp").onclick = () => $("sheetfile").click();
-    $("sheetfile").onchange = async e => { const f = e.target.files[0]; e.target.value = ""; if (!f) return;
-      try { const n = await (await backend()).importSheet(f); alert(`${n} loop${n === 1 ? "" : "s"} read from ${f.name}. Drop the loops again to use them.`); }
-      catch (err) { alert(err.message); } };
+    $("sheetfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) importSheet(f); };
     G.canPick = (await backend()).canPickFolder;
   }
   const c = await api("/api/config");
-  G.kits = c.kits; G.outdir = c.outdir; G.drumsep = c.drumsep; G.song = c.song; G.songStems = c.song_stems;
-  $("kit").innerHTML = Object.keys(G.kits).map(k => `<option ${k === G.kit ? "selected" : ""}>${k}</option>`).join("");
-  $("kit").onchange = e => { G.kit = e.target.value; renderMain(); };
+  G.kits = c.kits; G.drumsep = c.drumsep; G.song = c.song; G.songStems = c.song_stems;
+  setOutdir(c.outdir);
+  $("kit").innerHTML = Object.keys(G.kits).map(k => `<option ${k === G.kit ? "selected" : ""}>${esc(k)}</option>`).join("");
+  $("kit").onchange = e => { G.kit = e.target.value; renderAll(); };
   setSeg("modes", G.mode, setMode);
-  $("songexport").onclick = () => songExport();
+  $("setbtn").onclick = () => setMenu(!G.menu);
+  document.addEventListener("pointerdown", e => { if (G.menu && !e.target.closest(".popwrap")) setMenu(false, false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && G.menu) { e.preventDefault(); setMenu(false); } });
   const sdrop = $("songdrop");
   ["dragenter", "dragover"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.remove("over"); }));
   sdrop.addEventListener("drop", ev => addSongs([...ev.dataTransfer.files]));
   $("songpick").onclick = () => $("songfile").click();
   $("songfile").onchange = e => { addSongs([...e.target.files]); e.target.value = ""; };
-  if (!G.drumsep) $("sepwrap").style.display = "none";
+  if (!G.drumsep) $("sepwrap").hidden = true;
   $("sep").onchange = e => { G.sep = e.target.checked; reanalyseAll(); };
-  const segs = G.segs = () => { setSeg("bars", G.bars, v => { G.bars = v; segs(); reanalyseAll(); });
-                       setSeg("layout", G.layout, v => { G.layout = v; segs(); if (G.view === "batch" || G.mode === "song") renderMain(); }); };
+  const segs = G.segs = () => { setSeg("bars", G.bars, v => { G.bars = v; segs(); renderHeader(); reanalyseAll(); });
+                       setSeg("layout", G.layout, v => { G.layout = v; segs(); renderAll(); }); };
   segs();
-  $("saveone").onclick = async () => { if (G.sel >= 0 && DATA[G.sel].lanes) try { await save(G.sel); } catch (e) { alert(e.message); } };
-  $("saveall").onclick = async () => {
-    const got = [];
-    for (let i = 0; i < DATA.length; i++) if (DATA[i].lanes) try { got.push(await save(i, STATIC)); } catch (e) { alert(e.message); return; }
-    if (!STATIC || !got.length) return;
-    if (got.length === 1) return downloadUrl(got[0].url, got[0].name);
-    const b = await backend(), seen = new Map();
-    b.downloadZip("loop2midi-mids.zip", got.map(r => {
-      const n = (seen.get(r.name) || 0) + 1; seen.set(r.name, n);
-      return { path: n > 1 ? r.name.replace(/\.mid$/, ` (${n}).mid`) : r.name, bytes: b.midBytes(r.path) };
-    }));
-  };
+  if (!STATIC) {
+    $("outdir").onchange = async e => { try { setOutdir((await api("/api/config", { outdir: e.target.value })).outdir); renderAll(); } catch (err) { fail(err, "Output folder"); } };
+    $("reveal").onclick = () => api("/api/reveal", { path: (S[G.sel] && S[G.sel].saved) || G.outdir }).catch(e => fail(e, "Reveal"));
+  }
+  $("saveall").onclick = saveAll;
   const drop = $("drop");
   ["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
@@ -571,4 +800,4 @@ async function init() {
     openBatch(folder, fs.map(f => ({ file: f, rel: f.webkitRelativePath.split("/").slice(1).join("/") }))); };
   renderAll();
 }
-init().catch(e => { $("main").innerHTML = `<div class="empty">loop2midi couldn't start: ${esc(e.message)}</div>`; });
+init().catch(e => { $("main").innerHTML = `<div class="empty"><b>loop2midi couldn't start</b>${esc(plainError(e.message))}</div>`; });

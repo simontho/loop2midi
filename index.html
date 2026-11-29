@@ -3,44 +3,57 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>loop2midi</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-  <h1>loop<span>2</span>midi</h1>
-  <div class="modes seg" id="modes"><button data-v="loops">Loops</button><button data-v="song">Song → loops</button></div>
-  <div class="grp"><label>Kit</label><select id="kit"></select></div>
-  <div class="grp loopsonly"><label>Bars</label><div class="seg" id="bars"><button data-v="1">1</button><button data-v="2">2</button><button data-v="4">4</button></div></div>
-  <div class="grp"><label>MIDI</label><div class="seg" id="layout"><button data-v="tracks">8 tracks</button><button data-v="single">1 track</button></div></div>
-  <label class="switch loopsonly" id="sepwrap" title="Run drumsep first: Kick from its kick stem, Perc / Toms from its toms stem (~0.5 s per loop)"><input type="checkbox" id="sep"> Separate first (drumsep)</label>
+  <h1 class="logo"><span class="mark" aria-hidden="true"><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i></span><span>loop<b>2</b>midi</span></h1>
+  <div class="tabs" id="modes" role="group" aria-label="Mode"><button data-v="loops">Loops</button><button data-v="song">Song → loops</button></div>
   <span class="spacer"></span>
-  <button class="btn staticonly" id="sheetimp" title="read a loop2midi-sheet.tsv (from here or the local loop2midi): its rows become your edits">Import sheet</button>
-  <button class="btn staticonly" id="sheetexp" title="download loop2midi-sheet.tsv: your edits to every loop, kept in this browser">Export sheet</button>
-  <input type="file" id="sheetfile" accept=".tsv,.txt,text/tab-separated-values">
-  <button class="btn loopsonly" id="saveone">Save .mid</button>
-  <button class="btn primary loopsonly" id="saveall">Save all</button>
-  <button class="btn primary songonly" id="songexport" title="write the kept clips: a WAV + .mid pair each">Export kept (0)</button>
+  <div class="popwrap">
+    <button class="btn" id="setbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Export</span><span class="sum" id="setsum"></span><span class="car" aria-hidden="true">▾</span></button>
+    <div class="pop" id="pop" role="dialog" aria-label="Export settings" hidden>
+      <h4>MIDI file</h4>
+      <div class="row"><label for="kit">Kit</label><select id="kit"></select><div class="hint notes" id="kitnotes"></div></div>
+      <div class="row loopsonly"><span class="lbl" id="barslbl">Length</span><div class="seg" id="bars" role="group" aria-labelledby="barslbl"><button data-v="1">1 bar</button><button data-v="2">2 bars</button><button data-v="4">4 bars</button></div>
+        <div class="hint">How long each .mid is. A longer loop folds its repeats into it.</div></div>
+      <div class="row"><span class="lbl" id="layoutlbl">Tracks</span><div class="seg" id="layout" role="group" aria-labelledby="layoutlbl"><button data-v="tracks">8 tracks</button><button data-v="single">1 track</button></div></div>
+      <div class="sect localonly loopsonly" id="sepwrap"><h4>Analysis</h4>
+        <label class="check"><input type="checkbox" id="sep"> <span>Separate first (drumsep)<br><span class="notes">Kick and toms from their own stems · about 0.5 s a loop</span></span></label></div>
+      <div class="sect localonly"><h4>Save to</h4>
+        <div class="outrow"><input type="text" id="outdir" aria-label="Output folder" spellcheck="false"><button class="btn" id="reveal">Reveal</button></div>
+        <div class="notes">Save writes <code>&lt;loop&gt;.mid</code> there, and your edits to each loop are kept in <code>loop2midi-sheet.tsv</code> there.</div></div>
+      <div class="sect staticonly"><h4>Your edits</h4>
+        <div class="notes" style="margin-bottom:8px">Kept in this browser (clearing the site's data loses them). Export them to keep a copy, or to open them in the local loop2midi.</div>
+        <button class="btn" id="sheetexp" title="download loop2midi-sheet.tsv: your edits to every loop">Export sheet…</button>
+        <button class="btn" id="sheetimp" title="read a loop2midi-sheet.tsv: its rows become your edits">Import sheet…</button>
+        <input type="file" id="sheetfile" accept=".tsv,.txt,text/tab-separated-values" hidden></div>
+    </div>
+  </div>
+  <button class="btn primary loopsonly" id="saveall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="saveallt">Save all</span></button>
 </header>
 <div class="layout">
   <aside class="songonly">
-    <div class="drop" id="songdrop"><b>Drop a song here</b>any length · WAV, AIFF, MP3, FLAC · or <u id="songpick">choose a file</u>
+    <div class="drop" id="songdrop"><b>Drop a song here</b><br>any length · WAV, AIFF, MP3, FLAC · or <button class="link" id="songpick">choose a file</button>
       <div class="batchlink">Drums are separated first (htdemucs_ft, ~20 s), then the bar grid (Beat This!, ~1 s)</div></div>
-    <input type="file" id="songfile" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*">
+    <input type="file" id="songfile" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*" hidden>
     <div class="list" id="songlist"></div>
     <div class="note">Loops (30 s or less) open in the Loops view; a file over 30 s dropped there comes here.</div>
   </aside>
   <aside class="loopsonly">
-    <div class="drop" id="drop"><b>Drop loops or a folder here</b>WAV, AIFF, MP3, FLAC · many at once<span class="localonly"> · files over 30 s open in Song → loops</span> · or <u id="pick">choose files</u>
-      <div class="batchlink">A folder → <u id="batchopen">batch it</u>: suggested values, one .mid each + a report</div></div>
-    <input type="file" id="filepick" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*">
-    <input type="file" id="dirpick" webkitdirectory>
-    <div class="list" id="list"></div>
+    <div class="drop" id="drop"><b>Drop loops or a folder</b><br>WAV, AIFF, MP3, FLAC<span class="localonly"> · over 30 s opens in Song → loops</span><br>or <button class="link" id="pick">choose files</button> · <button class="link" id="batchopen">batch a folder</button></div>
+    <input type="file" id="filepick" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*" hidden>
+    <input type="file" id="dirpick" webkitdirectory hidden>
+    <div class="list" id="list" role="group" aria-label="Loops"></div>
   </aside>
   <main id="main"></main>
 </div>
 <footer class="staticonly">loop2midi runs in your browser: your loops are analysed here and nothing is uploaded.
   · loop2midi © 2026 simontho. All rights reserved. · <a href="LICENSES.txt">Licences</a> (pocketfft, dr_libs)</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>window.L2M_STATIC = true; window.L2M_BACKEND = import("./backend-wasm.js").then(m => m.browserBackend());</script>
 <script src="app.js"></script>
 <script src="song.js"></script>

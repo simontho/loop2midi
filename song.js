@@ -38,7 +38,7 @@ async function poll(e) {
 async function pin(body) {
   const e = songOf(); if (!e || !e.id) return;
   songStop();
-  try { e.job = await api(`/api/song/${e.id}/pin`, body); poll(e); } catch (err) { alert(err.message); }
+  try { e.job = await api(`/api/song/${e.id}/pin`, body); poll(e); } catch (err) { fail(err); }
   renderAll();
 }
 
@@ -54,8 +54,8 @@ function renderSongList() {
     const s = e.job.song;
     const m = s ? `<span>${s.tempo.value.toFixed(2)} bpm</span><span>${s.grid.nbars} bars</span><span>${s.clips.length} cuts</span>${s.grid.drift ? `<span class="flagm">⚑ drifts</span>` : ""}`
       : e.job.status === "error" ? `<span class="err">${esc(e.job.error || "failed")}</span>` : `<span class="busy">${e.job.status}…</span>`;
-    return `<div class="item ${i === SG.sel ? "sel" : ""}" data-song="${i}"><div class="n">${esc(e.file)}</div><div class="m">${m}</div>
-      <div class="stages">${stageRows(e.job)}</div></div>`;
+    return `<button class="item ${i === SG.sel ? "sel" : ""}" data-song="${i}" ${i === SG.sel ? `aria-current="true"` : ""}><div class="n">${esc(e.file)}</div><div class="m">${m}</div>
+      <div class="stages">${stageRows(e.job)}</div></button>`;
   }).join("");
   document.querySelectorAll("[data-song]").forEach(el => el.onclick = () => { songStop(); SG.sel = +el.dataset.song; renderAll(); });
 }
@@ -71,7 +71,6 @@ function clipBase(s, c) { return `${s.prefix}_${+s.tempo.value.toFixed(2)}bpm_ba
 
 function renderSongMain() {
   const main = $("main"), e = songOf();
-  $("songexport").textContent = `Export kept (${keptOf(e).length})`;
   if (!G.song) { main.innerHTML = `<div class="empty">Song → loops needs the ML venv (<code>~/.drumsep_venv</code> with torch, demucs and Beat This!).</div>`; return; }
   if (!e) { main.innerHTML = `<div class="empty">Drop a whole song on the left: its drums are separated, the bar grid found, and the best 1 / 2 / 4-bar loops ranked, each with its MIDI.</div>`; return; }
   const job = e.job, s = job.song;
@@ -86,31 +85,31 @@ function renderSongMain() {
   const reset = (k, tip) => `<button class="mini" data-reset="${k}" title="${tip}">↺</button>`;
   let h = `<div class="title"><h2>${esc(s.title)}</h2><span class="sub">${fmtT(s.seconds)} · ${g.nbars} bars of 4/4 · drums by ${esc(s.separator)}${job.device || s.device ? " on " + (job.device || s.device).toUpperCase() : ""}${running ? ` · <span class="busy">re-running…</span>` : ""}</span></div>
   <div class="params song">
-    <div class="card"><div class="k"><span>Tempo</span>${conf(t.confidence)}</div>
-      <div class="v"><input type="number" step="0.01" value="${t.value}" id="sbpm"><span class="u">bpm</span>
-        <span class="oct"><button class="mini" data-oct="0.5" title="half time">÷2</button><button class="mini" data-oct="2" title="double time">×2</button></span></div>
-      <div class="why"><span class="chip ${t.source === "override" ? "override" : ""}">${t.source === "override" ? "you" : "beats"}</span>${t.source === "override" ? " " + reset("bpm", `back to the beats' ${t.detail.suggested} bpm`) : ""}
-        ${t.source === "override" ? "" : `steady grid from the beats · ${Math.round(100 * g.on_grid)} % on it`}</div>
+    <div class="card"><div class="k">${conf(t.confidence)}<span>Tempo</span><span class="src ${t.source === "override" ? "ov" : ""}">${t.source === "override" ? "you set it" : "from the beats"}</span></div>
+      <div class="v"><input type="number" step="0.01" value="${t.value}" id="sbpm" aria-label="Tempo, bpm"><span class="u">bpm</span></div>
+      <div class="act"><button class="mini" data-oct="0.5" aria-label="Half time" title="half time">÷2</button><button class="mini" data-oct="2" aria-label="Double time" title="double time">×2</button>${t.source === "override" ? reset("bpm", `back to the beats' ${t.detail.suggested} bpm`) : ""}</div>
+      <div class="why">${t.source === "override" ? "" : `steady grid from the beats · ${Math.round(100 * g.on_grid)} % on it`}</div>
       ${g.drift ? `<div class="drift" title="${esc(g.windows.filter(w => w.drifts).map(w => `${fmtT(w.from_s)}: ${w.bpm} bpm, ${w.offset_ms} ms`).join(" · "))}">⚑ tempo drifts: cuts may slip</div>` : ""}</div>
-    <div class="card"><div class="k"><span>Bar 1</span>${conf(b1.confidence)}</div>
-      <div class="v"><b class="big">${b1.value.toFixed(3)}</b><span class="u">s</span>
-        <span class="oct"><button class="mini" data-shift="-1">◀ beat</button><button class="mini" data-shift="1">beat ▶</button></span></div>
-      <div class="why">${b1.source === "override" ? `<span class="chip override">you</span> ${reset("shift", "back to the downbeats' vote")} moved ${b1.detail.shift > 0 ? "+" : ""}${b1.detail.shift} beat · ` : ""}${esc(b1.detail.why)} · <span title="${esc(nd.detail.why)}">nudge ${nd.value > 0 ? "+" : ""}${nd.value} ms</span></div></div>
-    <div class="card"><div class="k"><span>Drums</span><span class="chip">${esc(s.separator)}${s.device ? " · " + s.device.toUpperCase() : ""}</span></div>
+    <div class="card"><div class="k">${conf(b1.confidence)}<span>Bar 1</span><span class="src ${b1.source === "override" ? "ov" : ""}">${b1.source === "override" ? "you set it" : "from the downbeats"}</span></div>
+      <div class="v"><b class="big">${b1.value.toFixed(3)}</b><span class="u">s</span></div>
+      <div class="act"><button class="mini" data-shift="-1" aria-label="Bar 1 a beat earlier">◀ beat</button><button class="mini" data-shift="1" aria-label="Bar 1 a beat later">beat ▶</button>${b1.source === "override" ? reset("shift", "back to the downbeats' vote") : ""}</div>
+      <div class="why">${b1.source === "override" ? `moved ${b1.detail.shift > 0 ? "+" : ""}${b1.detail.shift} beat · ` : ""}${esc(b1.detail.why)} · <span title="${esc(nd.detail.why)}">nudge ${nd.value > 0 ? "+" : ""}${nd.value} ms</span></div></div>
+    <div class="card"><div class="k"><span>Drums</span><span class="src">${esc(s.separator)}${s.device ? " · " + s.device.toUpperCase() : ""}</span></div>
       <div class="v"><label class="switch ${G.songStems ? "" : "dis"}" title="${G.songStems ? "drumsep splits the drum stem: Kick from its kick stem, Low Perc / Toms from its toms stem (about 20 s)" : "drumsep isn't installed"}"><input type="checkbox" id="sstems" ${s.stems ? "checked" : ""} ${G.songStems ? "" : "disabled"}> drum stems (drumsep)</label></div>
       <div class="why">MIDI is read from the drum stem, not the mix</div></div>
-    <div class="card"><div class="k"><span>Cut audio from</span></div><div class="v"><div class="seg" id="ssrc"><button data-v="mix">Mix</button><button data-v="drums">Drums</button><button data-v="both">Both</button></div></div><div class="why">what the exported WAV holds</div></div>
-    <div class="card"><div class="k"><span>Show</span></div><div class="v"><div class="seg" id="slens">${[1, 2, 4].map(l => `<button data-v="${l}" class="${SG.lens.has(l) ? "on" : ""}">${l} bar${l > 1 ? "s" : ""}</button>`).join("")}</div></div>
+    <div class="card"><div class="k"><span id="ssrcl">Cut audio from</span></div><div class="v"><div class="seg" id="ssrc" role="group" aria-labelledby="ssrcl"><button data-v="mix">Mix</button><button data-v="drums">Drums</button><button data-v="both">Both</button></div></div><div class="why">what the exported WAV holds</div></div>
+    <div class="card"><div class="k"><span id="slensl">Show</span></div><div class="v"><div class="seg" id="slens" role="group" aria-labelledby="slensl">${[1, 2, 4].map(l => `<button data-v="${l}" class="${SG.lens.has(l) ? "on" : ""}" aria-pressed="${SG.lens.has(l)}">${l} bar${l > 1 ? "s" : ""}</button>`).join("")}</div></div>
       <div class="why"><label class="switch"><input type="checkbox" id="sfills" ${SG.fills ? "checked" : ""}> fills too</label> · best ${s.top} grooves per length</div></div>
   </div>
   <div class="songstrip"><div class="k">Song · drums vs the rest
-    <span class="lgtext"><b style="color:var(--accent)">▮</b> drum level &nbsp; <b style="color:#5a616a">▮</b> rest of the mix &nbsp; ▯ a cut (click to hear) &nbsp; <b style="color:var(--ok)">▯</b> kept</span></div>
+    <span class="lgtext"><b style="color:var(--accent)" aria-hidden="true">▮</b> drum level &nbsp; <b style="color:var(--faint)" aria-hidden="true">▮</b> rest of the mix &nbsp; ▯ a cut (click to hear) &nbsp; <b style="color:var(--ok)">▯</b> kept</span></div>
     <canvas id="strip"></canvas></div>
   <div class="clips" id="clips"></div>
-  <div class="exportbar"><span><b>${kept}</b> kept → <code>${esc(job.export_dir || "")}/</code> · a WAV + <code>.mid</code> pair each, plus <code>loop2midi-sheet.tsv</code> (bpm, bars, rotate pinned) · kit <b>${esc(G.kit)}</b>, ${G.layout === "tracks" ? "8 tracks" : "1 track"}</span>
+  <div class="exportbar"><span class="sumline"><b>${kept}</b> kept → <code>${esc(job.export_dir || "")}/</code> · a WAV + <code>.mid</code> pair each, plus <code>loop2midi-sheet.tsv</code> · kit <b>${esc(G.kit)}</b>, ${G.layout === "tracks" ? "8 tracks" : "1 track"}</span>
     <span class="spacer"></span><label class="switch" title="2 ms fade in and out on each WAV (not the .mid)"><input type="checkbox" id="sfades" ${SG.fades ? "checked" : ""}> 2 ms fades</label>
-    <button class="btn primary" id="sexp" ${kept && !SG.busy ? "" : "disabled"}>Export ${kept} pair${kept === 1 ? "" : "s"}</button>
-    <div class="files">${kept ? esc(exportNames(e).join("\n") + "\nloop2midi-sheet.tsv") : "keep a clip (✓ or K) first"}</div>
+    <button class="btn primary" id="sexp" ${kept && !SG.busy ? "" : "disabled"}>${ICON.down}Export ${kept} pair${kept === 1 ? "" : "s"}</button>
+    ${kept ? `<details ${SG.filesOpen ? "open" : ""} id="sfiles"><summary>${2 * kept + (SG.src === "both" ? kept : 0) + 1} files</summary><div class="files">${esc(exportNames(e).join("\n") + "\nloop2midi-sheet.tsv")}</div></details>`
+      : `<div class="notes" style="flex-basis:100%">keep a clip (✓ or K) first</div>`}
     ${SG.exported && SG.exported.id === e.id ? `<div class="done">${esc(SG.exported.msg)} <button class="mini" id="srev">Reveal in Finder</button></div>` : ""}</div>`;
   main.innerHTML = h;
   wireSong(e);
@@ -130,6 +129,7 @@ function wireSong(e) {
   $("sfills").onchange = ev => { SG.fills = ev.target.checked; renderSongMain(); };
   $("sfades").onchange = ev => { SG.fades = ev.target.checked; };
   $("sexp").onclick = songExport;
+  if ($("sfiles")) $("sfiles").ontoggle = ev => { SG.filesOpen = ev.target.open; };
   if ($("srev")) $("srev").onclick = () => api("/api/reveal", { path: SG.exported.dest }).catch(() => {});
 }
 
@@ -163,13 +163,13 @@ function renderClips(e) {
       if (c.level != null && c.level < QUIET) b.push(`<span class="badge warn" title="drum level ${c.level} of the song's loud bars">quiet drums</span>`);
       const where = L > 1 ? `bars ${c.bar}–${c.bar + L - 1}` : `bar ${c.bar}`;
       h += `<div class="clip ${k === "keep" ? "kept" : k === "drop" ? "dropped" : ""} ${SG.playing === id ? "playing" : ""}" data-id="${id}">
-        <button class="play" data-play="${id}">${SG.playing === id ? "■" : "▶"}</button>
+        <button class="play" data-play="${id}" aria-label="${SG.playing === id ? "Stop" : "Play"} ${c.bars > 1 ? `bars ${c.bar}–${c.bar + c.bars - 1}` : `bar ${c.bar}`}">${SG.playing === id ? ICON.stop : ICON.play}</button>
         <div class="where"><b>${where}</b> <span class="t">${fmtT(c.start_s)}</span><div class="badges">${b.join("")}</div></div>
         <div>${miniGrid(c)}</div>
-        <div class="hear"><div class="seg">${[["src", "Audio"], ["drums", "Drums"], ["midi", "MIDI"], ["both", "Drums+MIDI"]].map(([v, t]) =>
+        <div class="hear"><div class="seg" role="group" aria-label="Hear">${[["src", "Audio"], ["drums", "Drums"], ["midi", "MIDI"], ["both", "Drums+MIDI"]].map(([v, t]) =>
           `<button data-hear="${id}" data-v="${v}" class="${hear === v ? "on" : ""}" title="${{ src: "the cut the export holds (Cut audio from)", drums: "the drum stem's cut", midi: "the MIDI alone", both: "the drum stem's cut with its MIDI" }[v]}">${t}</button>`).join("")}</div>
-          <div class="meta">${c.loop != null ? `repeats <span class="scorebar"><i style="width:${Math.round(100 * c.loop)}%"></i></span> ${c.loop.toFixed(2)} · ` : ""}swing ${(+c.swing_used).toFixed(0)} % · ${c.notes} notes · <u data-open="${id}" title="the drum-stem cut in the Loops view, with bpm, bars and rotate pinned; its Save writes into the song's folder">open in Loops ↗</u></div></div>
-        <div class="kd"><button class="k ${k === "keep" ? "on" : ""}" data-k="${id}" title="keep (K)">✓</button><button class="d ${k === "drop" ? "on" : ""}" data-d="${id}" title="drop (D)">✕</button></div>
+          <div class="meta">${c.loop != null ? `repeats <span class="scorebar"><i style="width:${Math.round(100 * c.loop)}%"></i></span> ${c.loop.toFixed(2)} · ` : ""}swing ${(+c.swing_used).toFixed(0)} % · ${c.notes} notes · <button class="link" data-open="${id}" title="the drum-stem cut in the Loops view, with bpm, bars and rotate pinned; its Save writes into the song's folder">open in Loops ↗</button></div></div>
+        <div class="kd"><button class="k ${k === "keep" ? "on" : ""}" data-k="${id}" aria-label="Keep" aria-pressed="${k === "keep"}" title="keep (K)">✓</button><button class="d ${k === "drop" ? "on" : ""}" data-d="${id}" aria-label="Drop" aria-pressed="${k === "drop"}" title="drop (D)">✕</button></div>
       </div>`;
     }
   }
@@ -187,7 +187,7 @@ function renderClips(e) {
       const ab = s.bars.slice(c.bar - 1, c.bar - 1 + c.bars), mean = f => ab.reduce((t, v) => t + v[f], 0) / ab.length;
       Object.assign(c, { of: +x.dataset.of, level: mean("drum"), alone: mean("drum") / (mean("drum") + mean("rest") + 1e-9) });
       (SG.extra[e.id] = SG.extra[e.id] || []).push(c); renderSongMain();
-    } catch (err) { alert(err.message); } });
+    } catch (err) { fail(err); } });
 }
 
 function drawStrip(e) {
@@ -198,7 +198,7 @@ function drawStrip(e) {
   const W = r.width, H = r.height, n = Math.max(1, s.grid.nbars), bw = W / n, mid = 52;
   s.bars.forEach((b, i) => {
     g.fillStyle = css("accent"); g.globalAlpha = 0.85; const dh = Math.min(1.6, b.drum) / 1.6 * 44; g.fillRect(i * bw, mid - dh, Math.max(1, bw - .5), dh);
-    g.fillStyle = "#5a616a"; g.globalAlpha = 0.9; const rh = Math.min(1.6, b.rest) / 1.6 * 30; g.fillRect(i * bw, mid + 1, Math.max(1, bw - .5), rh);
+    g.fillStyle = css("faint"); g.globalAlpha = 0.9; const rh = Math.min(1.6, b.rest) / 1.6 * 30; g.fillRect(i * bw, mid + 1, Math.max(1, bw - .5), rh);
   });
   g.globalAlpha = 1;
   g.fillStyle = css("dim"); g.font = "10px -apple-system";
@@ -225,6 +225,7 @@ async function songExport() {
     SG.exported = { id: e.id, dest: r.dest, msg: `Wrote ${r.files.length - 1} files and the sheet to ${r.dest}/` };
   } catch (err) { SG.exported = { id: e.id, dest: "", msg: "Export failed: " + err.message }; }
   SG.busy = ""; renderSongMain();
+  if (SG.exported.dest) toast(`Exported ${kept.length} pair${kept.length === 1 ? "" : "s"}`, "ok", SG.exported.dest); else fail(SG.exported.msg);
 }
 async function openInLoops(e, c) {
   if (!c) return;
@@ -234,7 +235,7 @@ async function openInLoops(e, c) {
     G.bars = String(c.bars); if (G.segs) G.segs();
     const i = DATA.length; DATA.push(a); S.push(newState(a)); G.sel = i;
     setMode("loops");
-  } catch (err) { alert(err.message); }
+  } catch (err) { fail(err, "Open in Loops"); }
 }
 
 const SBUF = new Map();
