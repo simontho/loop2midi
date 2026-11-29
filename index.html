@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>loop2midi</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>loop<span>2</span>midi</h1>
+  <div class="modes seg" id="modes"><button data-v="loops">Loops</button><button data-v="song">Song → loops</button></div>
+  <div class="grp"><label>Kit</label><select id="kit"></select></div>
+  <div class="grp loopsonly"><label>Bars</label><div class="seg" id="bars"><button data-v="1">1</button><button data-v="2">2</button><button data-v="4">4</button></div></div>
+  <div class="grp"><label>MIDI</label><div class="seg" id="layout"><button data-v="tracks">8 tracks</button><button data-v="single">1 track</button></div></div>
+  <label class="switch loopsonly" id="sepwrap" title="Run drumsep first: Kick from its kick stem, Perc / Toms from its toms stem (~0.5 s per loop)"><input type="checkbox" id="sep"> Separate first (drumsep)</label>
+  <span class="spacer"></span>
+  <button class="btn staticonly" id="sheetimp" title="read a loop2midi-sheet.tsv (from here or the local loop2midi): its rows become your edits">Import sheet</button>
+  <button class="btn staticonly" id="sheetexp" title="download loop2midi-sheet.tsv: your edits to every loop, kept in this browser">Export sheet</button>
+  <input type="file" id="sheetfile" accept=".tsv,.txt,text/tab-separated-values">
+  <button class="btn loopsonly" id="saveone">Save .mid</button>
+  <button class="btn primary loopsonly" id="saveall">Save all</button>
+  <button class="btn primary songonly" id="songexport" title="write the kept clips: a WAV + .mid pair each">Export kept (0)</button>
+</header>
+<div class="layout">
+  <aside class="songonly">
+    <div class="drop" id="songdrop"><b>Drop a song here</b>any length · WAV, AIFF, MP3, FLAC · or <u id="songpick">choose a file</u>
+      <div class="batchlink">Drums are separated first (htdemucs_ft, ~20 s), then the bar grid (Beat This!, ~1 s)</div></div>
+    <input type="file" id="songfile" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*">
+    <div class="list" id="songlist"></div>
+    <div class="note">Loops (30 s or less) open in the Loops view; a file over 30 s dropped there comes here.</div>
+  </aside>
+  <aside class="loopsonly">
+    <div class="drop" id="drop"><b>Drop loops or a folder here</b>WAV, AIFF, MP3, FLAC · many at once<span class="localonly"> · files over 30 s open in Song → loops</span> · or <u id="pick">choose files</u>
+      <div class="batchlink">A folder → <u id="batchopen">batch it</u>: suggested values, one .mid each + a report</div></div>
+    <input type="file" id="filepick" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*">
+    <input type="file" id="dirpick" webkitdirectory>
+    <div class="list" id="list"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<footer class="staticonly">loop2midi runs in your browser: your loops are analysed here and nothing is uploaded.
+  · loop2midi © 2026 simontho. All rights reserved. · <a href="LICENSES.txt">Licences</a> (pocketfft, dr_libs)</footer>
+<script>window.L2M_STATIC = true; window.L2M_BACKEND = import("./backend-wasm.js").then(m => m.browserBackend());</script>
+<script src="app.js"></script>
+<script src="song.js"></script>
+</body>
+</html>
