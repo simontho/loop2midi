@@ -21,7 +21,7 @@ const ICON = {
   stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`,
 };
 
-const G = { kits: {}, kit: "Picoplex / Drum Sequencer", bars: "2", layout: "tracks", sep: false, view: "loop",
+const G = { kits: {}, kit: "Kong", bars: "2", layout: "single", sep: false, view: "loop",
             sel: -1, playing: false, outdir: "", drumsep: false, mode: "loops", song: false, songStems: false, menu: false, more: false };
 const DATA = [];
 const S = [];
@@ -59,12 +59,15 @@ const dragUrl = st => STATIC ? (DRAG_DATA ? st.savedData : st.savedUrl) : `${loc
 function downloadUrl(url, name) { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
 let toastTimer;
-function toast(html, kind = "ok", detail = "") {
+function toast(html, kind = "ok", detail = "", act = null, ms = 0) {
   const el = $("toast");
   el.innerHTML = `<span class="${kind === "ok" ? "ok" : "bad"}" aria-hidden="true">${kind === "ok" ? "✓" : "!"}</span><span>${html}</span>`;
+  if (act) { const b = document.createElement("button"); b.className = "mini"; b.textContent = act.label; b.onclick = act.fn; el.append(b); }
   el.title = detail; el.classList.add("show");
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), kind === "ok" ? 2800 : 6500);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), ms || (act ? 8000 : kind === "ok" ? 2800 : 6500));
 }
+const folderName = d => esc(String(d || "").replace(/\/+$/, "").split("/").pop() || d || "");
+const showIn = path => ({ label: "Show in Finder", fn: () => api("/api/reveal", { path }).catch(e => fail(e, "Reveal")) });
 function plainError(raw) {
   let s = String(raw || "failed").split("\n")[0].replace(/^[A-Za-z]*(Error|Exception): */, "");
   s = s.replace(/'[^']*\/[^']*'|"[^"]*\/[^"]*"/g, "the file").replace(/(^|\s)\/\S+/g, "$1…");
@@ -147,6 +150,7 @@ function renderHeader() {
   const n = loopsReady();
   $("saveallt").textContent = n ? `Save all (${n})` : "Save all";
   $("saveall").disabled = !n;
+  $("saveall").title = STATIC ? "download every open loop's .mid (one zip for two or more)" : `write every open loop's .mid into the output folder: ${G.outdir || ""}`;
   document.body.classList.toggle("view-batch", G.view === "batch" && !song);
   const k = G.kits[G.kit];
   if (k) $("kitnotes").textContent = `Kick ${k.kick} · Snare ${k.snare} · C.Hat ${k.chat} · O.Hat ${k.ohat} · Perc ${k.perc} · Clap ${k.clap}`;
@@ -324,7 +328,7 @@ function renderMain() {
   let html = `<div class="titlebar"><h2 title="${esc(a.file)}">${esc(a.file)}</h2><span class="meta">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span>
     <span class="spacer"></span><span class="status" id="lstatus" role="status"></span>
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: always the MIDI you see now (it saves as you grab it)">${ICON.grip}Drag MIDI</div>
-    <button class="btn" id="saveone">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button></div>`;
+    <button class="btn" id="saveone" title="${STATIC ? "download this loop's .mid" : `write this loop's .mid into the output folder: ${esc(G.outdir || "")}`}">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button></div>`;
   html += `<div class="params">
     ${card("Tempo", a.tempo, `<input type="number" step="0.01" value="${a.tempo.value}" data-f="bpm" aria-label="Tempo, bpm">`, "bpm",
            { field: "bpm", act: octButtons(a), noWhy: a.tempo.source === "bars" })}
@@ -524,14 +528,15 @@ async function save(i, quiet = false) {
 async function saveOne() {
   const i = G.sel; if (i < 0 || !DATA[i] || !DATA[i].lanes) return;
   try { const r = await save(i); const name = esc((r.name || r.path).split("/").pop());
-        toast(STATIC ? `Downloaded <b>${name}</b>` : `Saved <b>${name}</b> · drag it into Reason`, "ok", r.path); }
+        if (STATIC) toast(`Downloaded <b>${name}</b>`, "ok", r.path);
+        else toast(`Saved <b>${name}</b> to the <b>${folderName(G.outdir)}</b> folder`, "ok", r.path, showIn(r.path)); }
   catch (e) { fail(e, "Save"); }
 }
 async function saveAll() {
   const got = [];
   for (let i = 0; i < DATA.length; i++) if (DATA[i].lanes) try { got.push(await save(i, STATIC)); } catch (e) { return fail(e, `Save ${DATA[i].file}`); }
   if (!got.length) return;
-  if (!STATIC) return toast(`Saved ${got.length} .mid file${got.length === 1 ? "" : "s"}`, "ok", G.outdir);
+  if (!STATIC) return toast(`Saved ${got.length} .mid file${got.length === 1 ? "" : "s"} to the <b>${folderName(G.outdir)}</b> folder`, "ok", G.outdir, showIn(got[0].path));
   if (got.length === 1) { downloadUrl(got[0].url, got[0].name); return toast(`Downloaded <b>${esc(got[0].name)}</b>`); }
   const b = await backend(), seen = new Map();
   b.downloadZip("loop2midi-mids.zip", got.map(r => {
@@ -735,18 +740,26 @@ function setOutdir(d) {
 function select(i) { G.sel = i; G.view = "loop"; renderAll(); restart(); }
 function renderAll() { renderHeader(); if (G.mode === "song") return renderSong(); renderList(); renderMain(); }
 
-function exportSheet() { backend().then(b => b.exportSheet()).then(() => toast("Downloaded <b>loop2midi-sheet.tsv</b>")).catch(e => fail(e, "Export")); }
+async function exportSheet() {
+  try {
+    for (let i = 0; i < DATA.length; i++) if (DATA[i].lanes && stateOf(i) !== "saved") await save(i, true);
+    await (await backend()).exportSheet();
+    const n = loopsReady();
+    toast(`Session saved as <b>loop2midi-sheet.tsv</b>${n ? ` · with your edits to the ${n} open loop${n === 1 ? "" : "s"}` : ""}`);
+  } catch (e) { fail(e, "Export"); }
+}
 async function importSheet(f) {
   try {
-    const n = await (await backend()).importSheet(f);
+    const be = await backend(), n = await be.importSheet(f);
     let k = 0;
     for (let i = 0; i < DATA.length; i++) {
-      if (!DATA[i].lanes) continue;
+      if (!DATA[i].lanes || !be.sheet.rows.has(`${DATA[i].file}\t${DATA[i].size}`)) continue;
       const a = await api("/api/analyse", { id: DATA[i].id, out_bars: +G.bars, separate: G.sep });
       const buf = S[i].buffer; DATA[i] = a; S[i] = newState(a); S[i].buffer = buf; k++;
     }
     renderAll(); restart();
-    toast(`Read ${n} loop${n === 1 ? "" : "s"} from <b>${esc(f.name)}</b>${k ? ` · ${k} open loop${k === 1 ? "" : "s"} updated` : ""}`);
+    toast(n ? `Session imported: ${n} loop${n === 1 ? "" : "s"}${k ? ` · ${k} open loop${k === 1 ? "" : "s"} updated` : " · drop those loops and your edits come back"}`
+            : `No loops in <b>${esc(f.name)}</b>: is it a session file (loop2midi-sheet.tsv)?`, n ? "ok" : "bad", "", null, n && !k ? 8000 : 0);
   } catch (e) { fail(e, "Import"); }
 }
 

@@ -5,7 +5,7 @@ export const NAMES = { kick: "Kick", snare: "Snare", chat: "Closed Hat", ohat: "
                        cymbal: "Ride / Crash", lowperc: "Low Perc / Toms" };
 const AUDIO = [".wav", ".mp3", ".aif", ".aiff", ".flac"];
 const ROW_KEYS = ["bpm", "bars", "offset_ms", "rotate", "kind", "cut"];
-const DEFAULT_KIT = "Picoplex / Drum Sequencer";
+const DEFAULT_KIT = "Kong";
 const DEFAULT_DENSITY = 72;
 const FLAG_TEMPO = 0.55, NOTE_PHASE = 0.55;
 export const SHEET = "loop2midi-sheet.tsv", REPORT = "loop2midi-report.tsv";
