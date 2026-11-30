@@ -41,7 +41,8 @@ export async function createEngine(factory, opts = {}) {
       const pattern = withStr(spec, sp => json(M._l2m_pattern(sp)));
       return { ...r, pattern, mid: midBytes(layout === "single") };
     },
-    mid({ levels, timing, steps, bpm, swing, kit, feel, dyn, layout }) {
+    mid(args, repeat = 1) { return this.midNotes(args, repeat).mid; },
+    midNotes({ levels, timing, steps, bpm, swing, kit, feel, dyn, layout }, repeat = 1) {
       const n = LANES.length * steps;
       const lp = M._malloc(4 * n), tp = M._malloc(8 * n);
       try {
@@ -53,7 +54,18 @@ export async function createEngine(factory, opts = {}) {
         });
         M._l2m_levels_notes(lp, tp, steps, bpm, swing, kit, feel, dyn);
       } finally { M._free(lp); M._free(tp); }
-      return midBytes(layout === "single");
+      const notes = JSON.parse(str(M._l2m_notes_json()));
+      return { mid: midBytes(layout === "single", repeat), notes };
+    },
+    notesMid({ notes, steps, usq, layout }, repeat = 1) {
+      const n = notes.length / 5, p = M._malloc(4 * notes.length || 4);
+      try {
+        notes.forEach((v, k) => { M.HEAP32[(p >> 2) + k] = v | 0; });
+        const size = M._l2m_notes_smf(p, n, steps, usq, layout === "single" ? 1 : 0, repeat);
+        if (!size) throw new Error("smf failed");
+        const q = M._l2m_out();
+        return M.HEAPU8.slice(q, q + size);
+      } finally { M._free(p); }
     },
   };
 }

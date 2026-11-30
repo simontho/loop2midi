@@ -262,13 +262,14 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     if (kit < 0) throw new Error(`no kit ${j.kit}`);
     const levels = {};
     for (const s of LANES) if (j.lanes[s]) levels[s] = j.lanes[s].map(v => Math.trunc(+v));
-    const bytes = await pool.run("mid", { levels, timing: j.timing, steps: Math.trunc(+j.steps), bpm: +j.bpm, swing: +(j.swing ?? 50),
-      kit, feel: +(j.feel || 0), dyn: j.dyn === null || j.dyn === undefined ? 100 : +j.dyn, layout: j.layout || "tracks" });
+    const args = { levels, timing: j.timing, steps: Math.trunc(+j.steps), bpm: +j.bpm, swing: +(j.swing ?? 50),
+      kit, feel: +(j.feel || 0), dyn: j.dyn === null || j.dyn === undefined ? 100 : +j.dyn, layout: j.layout || "tracks" };
+    const { mid: bytes, notes: coreNotes } = await pool.run("midNotes", args);
     const path = join(dirname(lp.relpath || ""), stemOf(lp.name) + ".mid");
     const old = mids.get(path);
     if (old && old.url) try { URL.revokeObjectURL(old.url); } catch (e) { }
     const url = midUrl(bytes);
-    mids.set(path, { bytes, url });
+    mids.set(path, { bytes, url, id: j.id, share: { bpm: args.bpm, steps: args.steps, swing: args.swing, kit, single: args.layout === "single", coreNotes } });
     let notes = 0;
     for (const v of Object.values(levels)) for (const x of v) if (x) notes++;
     let bin = ""; for (const x of bytes) bin += String.fromCharCode(x);
@@ -361,8 +362,24 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     return { error: `${p}: not in the web app (it needs the local loop2midi)` };
   }
 
+  const shareOf = path => (mids.get(path) || {}).share || null;
+  async function matchOf(id) {
+    const lp = loops.get(id);
+    if (!lp) throw new Error("no such loop (drop it again)");
+    const hash = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", lp.bytes)).slice(0, 8);
+    const r = sheet.get(lp.name, lp.size);
+    return { hash, size: lp.size, row: COLS.slice(2).map(c => r[c] ?? "auto") };
+  }
+  async function matches(bytes, m) {
+    if (!m || bytes.byteLength !== m.size) return false;
+    const h = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes)).slice(0, 8);
+    return [...h].map(b => b.toString(16).padStart(2, "0")).join("") === m.hash;
+  }
+  const adoptRow = (name, size, row) => sheet.put(name, size, Object.fromEntries(COLS.slice(2).map((c, k) => [c, row[k] ?? "auto"])));
+  const notesMid = args => pool.run("notesMid", args);
+
   return {
-    route, sheet, kits,
+    route, sheet, kits, shareOf, matchOf, matches, adoptRow, notesMid,
     audio: id => { const lp = loops.get(id); return lp.bytes.slice().buffer; },
     midBytes: path => (mids.get(path) || {}).bytes,
     setNextOutput: o => { nextOutput = o; },

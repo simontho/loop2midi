@@ -12,13 +12,13 @@
   <h1 class="logo"><span class="mark" aria-hidden="true"><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i></i><i class="on"></i></span><span>loop<b>2</b>midi</span></h1>
   <div class="tabs" id="modes" role="group" aria-label="Mode"><button data-v="loops">Loops</button><button data-v="song">Song → loops</button></div>
   <span class="spacer"></span>
-  <div class="popwrap">
+  <div class="popwrap" id="setwrap">
     <button class="btn" id="setbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Export</span><span class="sum" id="setsum"></span><span class="car" aria-hidden="true">▾</span></button>
     <div class="pop" id="pop" role="dialog" aria-label="Export settings" hidden>
       <h4>MIDI file</h4>
       <div class="row"><label for="kit">Kit</label><select id="kit"></select><div class="hint notes" id="kitnotes"></div></div>
-      <div class="row loopsonly"><span class="lbl" id="barslbl">Length</span><div class="seg" id="bars" role="group" aria-labelledby="barslbl"><button data-v="1">1 bar</button><button data-v="2">2 bars</button><button data-v="4">4 bars</button></div>
+      <div class="row loopsonly lenrow"><span class="lbl" id="barslbl">Length</span><div class="seg" id="bars" role="group" aria-labelledby="barslbl"><button data-v="1">1 bar</button><button data-v="2">2 bars</button><button data-v="4">4 bars</button></div>
         <div class="hint">How long each .mid is. A longer loop folds its repeats into it.</div></div>
       <div class="row"><span class="lbl" id="layoutlbl">Tracks</span><div class="seg" id="layout" role="group" aria-labelledby="layoutlbl"><button data-v="tracks">8 tracks</button><button data-v="single">1 track</button></div></div>
       <div class="sect localonly loopsonly" id="sepwrap"><h4>Analysis</h4>

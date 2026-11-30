@@ -19,6 +19,7 @@ const ICON = {
   grip: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".6"/><circle cx="15" cy="6" r=".6"/><circle cx="9" cy="12" r=".6"/><circle cx="15" cy="12" r=".6"/><circle cx="9" cy="18" r=".6"/><circle cx="15" cy="18" r=".6"/></svg>`,
   play: `<svg viewBox="0 0 24 24" aria-hidden="true" style="margin-left:2px"><path d="M7 5l12 7-12 7z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`,
+  link: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14l4-4M8.5 11.5l-2 2a3.5 3.5 0 005 5l2-2M15.5 12.5l2-2a3.5 3.5 0 00-5-5l-2 2"/></svg>`,
 };
 
 const G = { kits: {}, kit: "Kong", bars: "2", layout: "single", sep: false, view: "loop",
@@ -41,6 +42,9 @@ G.more = store.get("l2m.more") === "1";
 
 const STATIC = !!window.L2M_STATIC;
 const backend = () => window.L2M_BACKEND;
+const SHARE = STATIC ? import("./share.js") : null;
+G.shareMatch = store.get("l2m.sharematch") === "1";
+G.shared = null;
 const DRAG_DATA = /[?&]drag=data\b/.test(location.search);
 
 async function api(path, body, raw) {
@@ -152,6 +156,7 @@ function renderHeader() {
   $("saveall").disabled = !n;
   $("saveall").title = STATIC ? "download every open loop's .mid (one zip for two or more)" : `write every open loop's .mid into the output folder: ${G.outdir || ""}`;
   document.body.classList.toggle("view-batch", G.view === "batch" && !song);
+  document.body.classList.toggle("view-shared", G.view === "shared" && !song);
   const k = G.kits[G.kit];
   if (k) $("kitnotes").textContent = `Kick ${k.kick} · Snare ${k.snare} · C.Hat ${k.chat} · O.Hat ${k.ohat} · Perc ${k.perc} · Clap ${k.clap}`;
 }
@@ -313,7 +318,9 @@ function shapeRow(a, st) {
 }
 
 function renderMain() {
+  G.shareOpen = false;
   if (G.mode === "song") return renderSongMain();
+  if (G.view === "shared") return renderShared();
   if (G.view === "batch") return renderBatch();
   const i = G.sel, main = $("main"), a = DATA[i];
   if (!a || a.busy || a.skipped || a.error) {
@@ -328,7 +335,9 @@ function renderMain() {
   let html = `<div class="titlebar"><h2 title="${esc(a.file)}">${esc(a.file)}</h2><span class="meta">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span>
     <span class="spacer"></span><span class="status" id="lstatus" role="status"></span>
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: always the MIDI you see now (it saves as you grab it)">${ICON.grip}Drag MIDI</div>
-    <button class="btn" id="saveone" title="${STATIC ? "download this loop's .mid" : `write this loop's .mid into the output folder: ${esc(G.outdir || "")}`}">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button></div>`;
+    <button class="btn" id="saveone" title="${STATIC ? "download this loop's .mid" : `write this loop's .mid into the output folder: ${esc(G.outdir || "")}`}">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button>
+    ${STATIC ? `<div class="popwrap" id="sharewrap"><button class="btn" id="sharebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="sharepop" title="a link that plays this pattern and gives its .mid (no audio is sent)">${ICON.link}Share</button>
+      <div class="pop sharepop" id="sharepop" role="dialog" aria-label="Share this pattern" hidden></div></div>` : ""}</div>`;
   html += `<div class="params">
     ${card("Tempo", a.tempo, `<input type="number" step="0.01" value="${a.tempo.value}" data-f="bpm" aria-label="Tempo, bpm">`, "bpm",
            { field: "bpm", act: octButtons(a), noWhy: a.tempo.source === "bars" })}
@@ -463,6 +472,7 @@ function wire() {
   setSeg("snd", G.snd, sndSeg); setSeg("start", G.start, startSeg);
   $("saveone").onclick = saveOne;
   wireDrag(i);
+  if ($("sharebtn")) $("sharebtn").onclick = () => setSharePop(!G.shareOpen);
 }
 
 async function edit(i, row, refocus) {
@@ -482,13 +492,23 @@ async function reanalyseAll() {
 }
 
 async function addFiles(files) {
+  const sh = leaveShared(), m = sh && sh.d.ok ? sh.d.match : null;
+  if (sh) renderAll();
   for (const f of files) {
     const i = DATA.length;
     DATA.push({ file: f.name, busy: true }); S.push(newState());
     renderList();
     try {
-      const a = await api(`/api/load?name=${encodeURIComponent(f.name)}&out_bars=${G.bars}&separate=${G.sep ? 1 : 0}`, await f.arrayBuffer(), true);
+      const buf = await f.arrayBuffer();
+      let matched = false;
+      if (m) { const be = await backend(); if (await be.matches(buf, m)) { await be.adoptRow(f.name, buf.byteLength, m.row); matched = true; } }
+      const a = await api(`/api/load?name=${encodeURIComponent(f.name)}&out_bars=${G.bars}&separate=${G.sep ? 1 : 0}`, buf, true);
       DATA[i] = a; S[i] = newState(a);
+      if (matched && a.lanes) {
+        SLOTS.forEach((s, l) => { if (m.mutes >> l & 1) S[i].mute[s] = true; });
+        G.sel = i;
+        toast(`Opened <b>${esc(f.name)}</b> with the sender's settings`);
+      } else if (m && !a.skipped) toast(`<b>${esc(f.name)}</b> isn't the shared loop, so it opened as an ordinary loop`, "bad");
       if (G.sel < 0 && !a.skipped) G.sel = i;
       if (a.song && G.song) { a.skipped = `${a.seconds} s: opened in Song → loops`; songFromCache(a.id, a.file); setMode("song"); }
     } catch (e) { DATA[i] = { file: f.name, error: e.message }; }
@@ -546,6 +566,199 @@ async function saveAll() {
   toast(`Downloaded <b>loop2midi-mids.zip</b> · ${got.length} .mid files`);
 }
 
+const muteBits = st => SLOTS.reduce((x, s, l) => x | (st.mute[s] ? 1 << l : 0), 0);
+const stemOf = f => { const b = String(f).split("/").pop(), k = b.lastIndexOf("."); return k > 0 ? b.slice(0, k) : b; };
+const bpmText = bpm => (+bpm).toFixed(2).replace(/\.?0+$/, "");
+async function shareLink(i) {
+  if (stateOf(i) !== "saved") await save(i, true);
+  const SH = await SHARE, be = await backend(), st = S[i], sh = be.shareOf(st.saved);
+  if (!sh) throw new Error("save the loop first");
+  const pattern = { usq: SH.usqOf(sh.bpm), steps: sh.steps, swing: sh.swing, notes: SH.notesOf(sh.coreNotes, sh.bpm) };
+  const match = G.shareMatch ? { ...(await be.matchOf(DATA[i].id)), mutes: muteBits(st) } : null;
+  const code = SH.encode(pattern, { kit: sh.kit, single: sh.single, title: st.shareTitle || "", match });
+  return { link: location.origin + location.pathname + "#s=" + code, pattern, sh, match };
+}
+function buildSharePop(i) {
+  const st = S[i], stem = stemOf(DATA[i].file), shown = stem.length > 30 ? stem.slice(0, 29) + "…" : stem;
+  $("sharepop").innerHTML = `<h4>Share this pattern</h4>
+    <div class="row"><label for="sharetitle">Title</label><input type="text" id="sharetitle" placeholder="untitled pattern" spellcheck="false" autocomplete="off" value="${esc(st.shareTitle || "")}">
+      <div class="hint">Optional. The file name isn't sent: <button class="link" id="sharestem" title="${esc(stem)}">use “${esc(shown)}”</button></div></div>
+    <div class="sect"><h4>In the link</h4><ul class="has" id="sharehas"></ul>
+      <label class="check"><input type="checkbox" id="sharematch" ${G.shareMatch ? "checked" : ""}> <span>Let someone with the same file open it with my settings<br><span class="notes">Adds a fingerprint of the file (not the audio, not its name) and your settings for it, so only an identical file matches.</span></span></label></div>
+    <div class="sect"><div class="outrow"><input type="text" id="shareurl" readonly aria-label="Share link" spellcheck="false"><button class="btn primary" id="sharecopy">Copy</button></div>
+      <div class="notes" id="sharelen" role="status">making the link…</div>
+      <div class="notes">Everything is after the <b>#</b>: browsers never send that part to a server, so the link is the only copy.</div></div>`;
+  const title = $("sharetitle");
+  title.oninput = async () => {
+    const SH = await SHARE, v = SH.clipUtf8(title.value);
+    if (v !== title.value) title.value = v;
+    st.shareTitle = v; renderSharePop(i);
+  };
+  $("sharestem").onclick = async () => { title.value = (await SHARE).clipUtf8(stem); st.shareTitle = title.value; title.focus(); renderSharePop(i); };
+  $("sharematch").onchange = e => { G.shareMatch = e.target.checked; store.set("l2m.sharematch", G.shareMatch ? "1" : "0"); renderSharePop(i); };
+  $("sharecopy").onclick = copyLink;
+  $("shareurl").onfocus = e => e.target.select();
+}
+async function renderSharePop(i) {
+  const seq = G.shareSeq = (G.shareSeq || 0) + 1;
+  let r;
+  try { r = await shareLink(i); }
+  catch (e) { if (seq === G.shareSeq && $("sharelen")) $("sharelen").textContent = "Can't make a link: " + plainError(e.message); return; }
+  if (seq !== G.shareSeq || !G.shareOpen || !$("shareurl")) return;
+  const { pattern: p, sh } = r, lanes = new Set(p.notes.map(n => n[1])).size, bars = p.steps / 16;
+  const moved = p.notes.some(n => n[3] !== 0), kit = Object.keys(G.kits)[sh.kit] || "";
+  $("sharehas").innerHTML = [
+    `<li>The notes: ${p.notes.length} hit${p.notes.length === 1 ? "" : "s"} on ${lanes} lane${lanes === 1 ? "" : "s"}, with their velocities${moved ? " and timing" : ""}</li>`,
+    `<li>${esc(kit)} · ${sh.single ? "1 track" : "8 tracks"} · ${bpmText(sh.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"}</li>`,
+    r.match ? `<li>Your settings for this loop (tempo, bars, Density, Feel, Dynamics, roles, mutes) and the file's fingerprint</li>` : "",
+    `<li class="no">No audio, and no file name unless you type it as the title</li>`].join("");
+  $("shareurl").value = r.link;
+  $("sharelen").textContent = `${r.link.length} characters, well under the ~2,000 that browsers and chat apps keep whole.`;
+}
+function setSharePop(open, refocus = true) {
+  const pop = $("sharepop"), btn = $("sharebtn"); if (!pop || !btn) return;
+  G.shareOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
+  if (open) { if (G.menu) setMenu(false, false); buildSharePop(G.sel); $("sharetitle").focus(); renderSharePop(G.sel); }
+  else if (refocus) btn.focus();
+}
+async function copyLink() {
+  const el = $("shareurl"), u = el.value;
+  if (!u) return;
+  try { await navigator.clipboard.writeText(u); }
+  catch (e) { el.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (e2) { }
+              if (!ok) return toast("Copy the link from the box (this browser didn't allow it)", "bad"); }
+  toast("Link copied");
+}
+
+async function openShared(hash) {
+  const SH = await SHARE, d = SH.decode(hash);
+  if (G.playing) togglePlay();
+  G.shared = { d, muted: 0, mid: null };
+  if (d.ok) {
+    const names = Object.keys(G.kits), bars = String(d.steps / 16);
+    if (names[d.kit]) { G.kit = names[d.kit]; $("kit").value = G.kit; }
+    G.layout = d.single ? "single" : "tracks";
+    if (["1", "2", "4"].includes(bars) && bars !== G.bars) { G.bars = bars; if (DATA.some(a => a.lanes)) reanalyseAll(); }
+    if (G.segs) G.segs();
+  }
+  G.view = "shared"; G.mode = "loops";
+  renderAll();
+}
+function leaveShared() {
+  const sh = G.shared;
+  if (!sh) return null;
+  if (G.playing && G.view === "shared") togglePlay();
+  G.shared = null;
+  if (G.view === "shared") G.view = "loop";
+  if (location.hash.startsWith("#s=")) history.replaceState(null, "", location.pathname + location.search);
+  if (sh.mid) try { URL.revokeObjectURL(sh.mid.url); } catch (e) { }
+  return sh;
+}
+const sharedSig = () => `${G.kit}|${G.layout}|${G.shared ? G.shared.muted : 0}`;
+const sharedName = d => (String(d.title || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "shared pattern") + ".mid";
+function sharedMid() {
+  const sh = G.shared;
+  if (!sh || !sh.d.ok) return Promise.resolve(null);
+  const sig = sharedSig();
+  if (sh.mid && sh.mid.sig === sig) return Promise.resolve(sh.mid);
+  if (sh.pending && sh.pending.sig === sig) return sh.pending.p;
+  const p = (async () => {
+    const SH = await SHARE, be = await backend(), d = sh.d, kit = G.kits[G.kit];
+    const bytes = await be.notesMid({ notes: SH.smfNotes(d, SLOTS.map(s => kit[s]), sh.muted), steps: d.steps, usq: d.usq, layout: G.layout });
+    let bin = ""; for (const x of bytes) bin += String.fromCharCode(x);
+    const m = { sig, bytes, url: URL.createObjectURL(new Blob([bytes], { type: "audio/midi" })), data: "data:audio/midi;base64," + btoa(bin), name: sharedName(d) };
+    if (G.shared === sh && sharedSig() === sig) { if (sh.mid) URL.revokeObjectURL(sh.mid.url); sh.mid = m; }
+    return m;
+  })();
+  sh.pending = { sig, p };
+  return p;
+}
+function renderShared() {
+  const sh = G.shared, d = sh && sh.d, main = $("main");
+  if (!d || !d.ok) {
+    main.innerHTML = `<div class="empty"><b>${esc(d ? d.error : "")}</b>Or drop a drum loop on the left to make your own.</div>`;
+    return;
+  }
+  const kit = G.kits[G.kit] || {}, bars = d.steps / 16, tickMs = 60000 / d.bpm / 480, n = d.steps;
+  const vel = Object.fromEntries(SLOTS.map(s => [s, new Array(n).fill(0)])), off = Object.fromEntries(SLOTS.map(s => [s, new Array(n).fill(0)]));
+  for (const [k, slot, v, o] of d.notes) { vel[SLOTS[slot]][k] = v; off[SLOTS[slot]][k] = o; }
+  const live = d.notes.filter(x => !(sh.muted >> x[1] & 1)).length;
+  const title = d.title ? esc(d.title) : "A shared pattern";
+  let html = `<div class="banner"><div class="bt"><b>${title}</b><p>${bpmText(d.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"} · ${d.notes.length} note${d.notes.length === 1 ? "" : "s"}. The MIDI came in the link; no audio was shared.</p></div>
+    <span class="spacer"></span>
+    <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: the MIDI you see, with this kit and tracks">${ICON.grip}Drag MIDI</div>
+    <button class="btn" id="saveone" title="download this pattern's .mid">${ICON.down}Download .mid</button>
+    <button class="mini" id="sharedclose" title="close it (the link comes off the address bar)">Close</button></div>`;
+  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${G.playing ? ICON.stop : ICON.play}</button>
+    <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
+    <div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
+    <span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${live} notes</span></div>`;
+  html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
+    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell);flex:none">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
+    `</div></td><td class="note">note</td><td></td></tr>`;
+  [...SLOTS].reverse().forEach(s => {
+    const l = SLOTS.indexOf(s), has = vel[s].some(Boolean);
+    if (s === "perc") html += `<tr class="sep"><td colspan="4"><div class="rule"></div></td></tr>`;
+    if (l >= 5 && !has) return;
+    const m = !!(sh.muted >> l & 1), col = css(s);
+    const cells = vel[s].map((v, k) => {
+      const o = off[s][k], ms = o * tickMs;
+      const tip = `${NAME[s]} step ${k + 1}: ${v ? `velocity ${v}${o ? `, ${ms > 0 ? "+" : ""}${ms.toFixed(0)} ms` : ""}` : "—"}`;
+      const fill = v ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v / 127).toFixed(2)}"></div>` : "";
+      const tick = v && o ? `<div class="mt" style="left:${Math.max(0, Math.min(100, 50 + 100 * o / 120)).toFixed(1)}%"></div>` : "";
+      return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${v ? "on" : ""}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
+    }).join("");
+    html += `<tr data-lane="${s}" class="${m ? "muted" : ""}"><td class="lname"><div class="nm"><span class="sw" style="background:${col}"></span><span>${NAME[s]}</span></div></td>
+      <td class="cellsc"><div class="cells">${cells}</div></td><td class="note">${kit[s]} ${noteName(kit[s])}</td>
+      <td class="ms"><button class="${m ? "on" : ""}" data-sm="${l}" aria-label="Mute ${NAME[s]}" aria-pressed="${m}" title="mute (a muted lane isn't in the .mid)">M</button></td></tr>`;
+  });
+  html += `</table></div><div class="sharednote">Plays on the page's own drum sounds. Kit and Tracks (in the Export menu) and M change the .mid. Density, Feel, Dynamics, trims and roles need the loop itself.</div></div>`;
+  if (d.match) html += `<div class="drop match" id="matchdrop"><b>Have this loop?</b> Drop it here to open it with the sender's settings and edit it fully.<br>Only an identical file matches · nothing is uploaded · or <button class="link" id="matchpick">choose the file</button></div>`;
+  html += `<div class="drop make"><b>Make your own:</b> drop a drum loop on the left and get its MIDI. It never leaves your computer.</div>`;
+  main.innerHTML = html;
+  $("play").onclick = togglePlay;
+  $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
+  const sndSeg = v => { G.snd = v; setSeg("snd", G.snd, sndSeg); };
+  setSeg("snd", G.snd, sndSeg);
+  document.querySelectorAll("[data-sm]").forEach(el => el.onclick = () => { sh.muted ^= 1 << +el.dataset.sm; renderShared(); const b = document.querySelector(`[data-sm="${el.dataset.sm}"]`); if (b) b.focus(); });
+  $("sharedclose").onclick = () => { leaveShared(); renderAll(); };
+  $("saveone").onclick = async () => { try { const m = await sharedMid(); downloadUrl(m.url, m.name); toast(`Downloaded <b>${esc(m.name)}</b>`); } catch (e) { fail(e, "Download"); } };
+  const dr = $("dragmidi");
+  dr.addEventListener("pointerdown", () => { sharedMid().catch(e => fail(e, "Drag")); });
+  dr.addEventListener("dragstart", e => {
+    const m = sh.mid;
+    if (!m || m.sig !== sharedSig()) { e.preventDefault(); toast("Making the .mid: drag again in a moment", "bad"); return; }
+    const url = DRAG_DATA ? m.data : m.url;
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("DownloadURL", `audio/midi:${m.name}:${url}`);
+    e.dataTransfer.setData("text/uri-list", url);
+  });
+  dr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("saveone").click(); } });
+  const md = $("matchdrop");
+  if (md) {
+    ["dragenter", "dragover"].forEach(t => md.addEventListener(t, ev => { ev.preventDefault(); md.classList.add("over"); }));
+    ["dragleave", "drop"].forEach(t => md.addEventListener(t, () => md.classList.remove("over")));
+    $("matchpick").onclick = () => $("filepick").click();
+  }
+  sharedMid().catch(() => {});
+}
+function startShared() {
+  const sh = G.shared, d = sh && sh.d; if (!d || !d.ok) return;
+  audioReady();
+  const six = 60 / d.bpm / 4, tick = six / 120, n = d.steps, at = Array.from({ length: n }, () => []);
+  for (const x of d.notes) at[x[0]].push(x);
+  nextT = ctx.currentTime + .08; stepI = 0;
+  timer = setInterval(() => {
+    if (G.shared !== sh || !G.playing) return;
+    while (nextT < ctx.currentTime + .12) {
+      const k = stepI % n;
+      for (const [, slot, vel, off] of at[k]) if (!(sh.muted >> slot & 1)) voice(SLOTS[slot], Math.max(ctx.currentTime, nextT + Math.max(-k * 120, off) * tick), vel);
+      lightStep(k, nextT);
+      nextT += six; stepI++;
+    }
+  }, 25);
+}
+
 let ctx, timer, nextT, stepI, src, loopGain;
 const PH = new Set();
 G.vloop = 80; G.vmidi = 70; G.snd = "kit"; G.start = "bar1";
@@ -575,11 +788,21 @@ function stop() {
   if (src) { try { src.stop(); } catch (e) { } src = null; }
   document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
 }
-async function start() {
-  const i = G.sel, a = DATA[i]; if (!a || !a.lanes) return;
+function audioReady() {
   ctx = ctx || new AudioContext();
   if (ctx.state === "suspended") ctx.resume();
   if (!noiseBuf) { noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; }
+}
+function lightStep(k, at) {
+  const t = setTimeout(() => { PH.delete(t); if (!G.playing) return;
+    document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
+    document.querySelectorAll(`.c[data-k="${k}"]`).forEach(c => c.classList.add("play")); }, Math.max(0, (at - ctx.currentTime) * 1000));
+  PH.add(t);
+}
+async function start() {
+  if (G.view === "shared") return startShared();
+  const i = G.sel, a = DATA[i]; if (!a || !a.lanes) return;
+  audioReady();
   const buf = await buffer(i);
   if (!G.playing || G.sel !== i || timer) return;
   const six = 60 / a.tempo.value / 4, n = a.lanes.kick.rel.length;
@@ -601,11 +824,7 @@ async function start() {
         const dt = shapedMs(DATA[i], st.feel / 100, k, L[s].timing_ms[k]) / 1000;
         voice(s, Math.max(ctx.currentTime, nextT + dt), 40 + Math.floor(lv[s][k] * 87 / 93));
       }
-      const at = nextT;
-      const t = setTimeout(() => { PH.delete(t); if (!G.playing) return;
-        document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
-        document.querySelectorAll(`.c[data-k="${k}"]`).forEach(c => c.classList.add("play")); }, Math.max(0, (at - ctx.currentTime) * 1000));
-      PH.add(t);
+      lightStep(k, nextT);
       nextT += six; stepI++;
     }
   }, 25);
@@ -614,11 +833,11 @@ function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = G.
 function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); setPlayButton(); }
 function restart() { if (G.playing) { stop(); start(); } }
 document.addEventListener("keydown", ev => {
-  if (ev.key !== " " || G.mode !== "loops" || G.view !== "loop" || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key !== " " || G.mode !== "loops" || !["loop", "shared"].includes(G.view) || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const t = ev.target;
   if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable) return;
   if (t.closest && t.closest("button, a, [role=button], [role=slider]") && t.matches(":focus-visible") && t.id !== "play") return;
-  if (!DATA[G.sel] || !DATA[G.sel].lanes) return;
+  if (G.view === "shared" ? !(G.shared && G.shared.d.ok) : !DATA[G.sel] || !DATA[G.sel].lanes) return;
   ev.preventDefault(); togglePlay();
 });
 
@@ -646,6 +865,7 @@ async function onDrop(ev) {
   openBatch(dir.name, out.map(o => ({ file: o.file, rel: o.rel.slice(dir.name.length + 1) })));
 }
 function openBatch(folder, items) {
+  leaveShared();
   Object.assign(B, { folder: folder || "", items: (items || []).filter(o => isAudio(o.rel)), busy: "", res: null });
   if (G.playing) togglePlay();
   G.view = "batch"; renderAll();
@@ -737,7 +957,7 @@ function setOutdir(d) {
   G.outdir = d; $("outdir").value = d || "";
 }
 
-function select(i) { G.sel = i; G.view = "loop"; renderAll(); restart(); }
+function select(i) { leaveShared(); G.sel = i; G.view = "loop"; renderAll(); restart(); }
 function renderAll() { renderHeader(); if (G.mode === "song") return renderSong(); renderList(); renderMain(); }
 
 async function exportSheet() {
@@ -778,8 +998,10 @@ async function init() {
   $("kit").onchange = e => { G.kit = e.target.value; renderAll(); };
   setSeg("modes", G.mode, setMode);
   $("setbtn").onclick = () => setMenu(!G.menu);
-  document.addEventListener("pointerdown", e => { if (G.menu && !e.target.closest(".popwrap")) setMenu(false, false); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && G.menu) { e.preventDefault(); setMenu(false); } });
+  document.addEventListener("pointerdown", e => { if (G.menu && !e.target.closest("#setwrap")) setMenu(false, false);
+    if (G.shareOpen && !e.target.closest("#sharewrap")) setSharePop(false, false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && G.menu) { e.preventDefault(); setMenu(false); }
+    else if (e.key === "Escape" && G.shareOpen) { e.preventDefault(); setSharePop(false); } });
   const sdrop = $("songdrop");
   ["dragenter", "dragover"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.remove("over"); }));
@@ -812,5 +1034,12 @@ async function init() {
     const folder = fs[0].webkitRelativePath.split("/")[0];
     openBatch(folder, fs.map(f => ({ file: f, rel: f.webkitRelativePath.split("/").slice(1).join("/") }))); };
   renderAll();
+  if (STATIC) {
+    if (location.hash.startsWith("#s=")) openShared(location.hash);
+    window.addEventListener("hashchange", () => {
+      if (location.hash.startsWith("#s=")) openShared(location.hash);
+      else if (G.shared) { leaveShared(); renderAll(); }
+    });
+  }
 }
 init().catch(e => { $("main").innerHTML = `<div class="empty"><b>loop2midi couldn't start</b>${esc(plainError(e.message))}</div>`; });
