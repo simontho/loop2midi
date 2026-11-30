@@ -569,14 +569,26 @@ async function saveAll() {
 const muteBits = st => SLOTS.reduce((x, s, l) => x | (st.mute[s] ? 1 << l : 0), 0);
 const stemOf = f => { const b = String(f).split("/").pop(), k = b.lastIndexOf("."); return k > 0 ? b.slice(0, k) : b; };
 const bpmText = bpm => (+bpm).toFixed(2).replace(/\.?0+$/, "");
+function levelsByDensity(i) {
+  const st = S[i], keep = st.density, out = [];
+  try {
+    for (let d = 0; d <= 100; d++) {
+      st.density = d;
+      const { H } = hitsOf(i);
+      out.push(Object.fromEntries(SLOTS.map(s => [s, st.mute[s] ? H[s].map(() => 0) : H[s]])));
+    }
+  } finally { st.density = keep; }
+  return out;
+}
 async function shareLink(i) {
   if (stateOf(i) !== "saved") await save(i, true);
-  const SH = await SHARE, be = await backend(), st = S[i], sh = be.shareOf(st.saved);
+  const SH = await SHARE, be = await backend(), st = S[i], sh = await be.shareOf(st.saved, levelsByDensity(i));
   if (!sh) throw new Error("save the loop first");
-  const pattern = { usq: SH.usqOf(sh.bpm), steps: sh.steps, swing: sh.swing, notes: SH.notesOf(sh.coreNotes, sh.bpm) };
+  const share = { usq: SH.usqOf(sh.bpm), steps: sh.steps, swing: sh.swing, density: sh.density, dyn: sh.dyn, cands: sh.cands };
   const match = G.shareMatch ? { ...(await be.matchOf(DATA[i].id)), mutes: muteBits(st) } : null;
-  const code = SH.encode(pattern, { kit: sh.kit, single: sh.single, title: st.shareTitle || "", match });
-  return { link: location.origin + location.pathname + "#s=" + code, pattern, sh, match };
+  const base = location.origin + location.pathname;
+  const code = SH.encode(share, { kit: sh.kit, single: sh.single, title: st.shareTitle || "", match, base });
+  return { link: base + "#s=" + code, share, notes: SH.notesAt(share), sh, match };
 }
 function buildSharePop(i) {
   const st = S[i], stem = stemOf(DATA[i].file), shown = stem.length > 30 ? stem.slice(0, 29) + "…" : stem;
@@ -605,10 +617,11 @@ async function renderSharePop(i) {
   try { r = await shareLink(i); }
   catch (e) { if (seq === G.shareSeq && $("sharelen")) $("sharelen").textContent = "Can't make a link: " + plainError(e.message); return; }
   if (seq !== G.shareSeq || !G.shareOpen || !$("shareurl")) return;
-  const { pattern: p, sh } = r, lanes = new Set(p.notes.map(n => n[1])).size, bars = p.steps / 16;
-  const moved = p.notes.some(n => n[3] !== 0), kit = Object.keys(G.kits)[sh.kit] || "";
+  const { share: p, notes, sh } = r, lanes = new Set(notes.map(n => n[1])).size, bars = p.steps / 16;
+  const moved = p.cands.some(c => c[4] !== 0), kit = Object.keys(G.kits)[sh.kit] || "", more = p.cands.length - notes.length;
   $("sharehas").innerHTML = [
-    `<li>The notes: ${p.notes.length} hit${p.notes.length === 1 ? "" : "s"} on ${lanes} lane${lanes === 1 ? "" : "s"}, with their velocities${moved ? " and timing" : ""}</li>`,
+    `<li>The notes at Density ${p.density} %: ${notes.length} hit${notes.length === 1 ? "" : "s"} on ${lanes} lane${lanes === 1 ? "" : "s"}, with their velocities${moved ? " and timing" : ""}</li>`,
+    `<li>What the rest of Density's range writes (${more} more hit${more === 1 ? "" : "s"} up to 100 %), so whoever opens it can move Density and Dynamics</li>`,
     `<li>${esc(kit)} · ${sh.single ? "1 track" : "8 tracks"} · ${bpmText(sh.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"}</li>`,
     r.match ? `<li>Your settings for this loop (tempo, bars, Density, Feel, Dynamics, roles, mutes) and the file's fingerprint</li>` : "",
     `<li class="no">No audio, and no file name unless you type it as the title</li>`].join("");
@@ -633,7 +646,7 @@ async function copyLink() {
 async function openShared(hash) {
   const SH = await SHARE, d = SH.decode(hash);
   if (G.playing) togglePlay();
-  G.shared = { d, muted: 0, mid: null };
+  G.shared = { d, muted: 0, mid: null, density: d.density, dyn: d.dyn, at: (x, y) => SH.notesAt(d, x, y), cur: null };
   if (d.ok) {
     const names = Object.keys(G.kits), bars = String(d.steps / 16);
     if (names[d.kit]) { G.kit = names[d.kit]; $("kit").value = G.kit; }
@@ -654,7 +667,14 @@ function leaveShared() {
   if (sh.mid) try { URL.revokeObjectURL(sh.mid.url); } catch (e) { }
   return sh;
 }
-const sharedSig = () => `${G.kit}|${G.layout}|${G.shared ? G.shared.muted : 0}`;
+const faders = d => !!(d && d.cands);
+function sharedNotes(sh) {
+  const key = `${sh.density}|${sh.dyn}`;
+  if (!sh.cur || sh.cur.key !== key) sh.cur = { key, notes: faders(sh.d) ? sh.at(sh.density, sh.dyn) : sh.d.notes };
+  return sh.cur.notes;
+}
+const asSent = sh => !faders(sh.d) || (sh.density === sh.d.density && sh.dyn === sh.d.dyn);
+const sharedSig = () => { const sh = G.shared; return `${G.kit}|${G.layout}|${sh ? `${sh.muted}|${sh.density}|${sh.dyn}` : ""}`; };
 const sharedName = d => (String(d.title || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim() || "shared pattern") + ".mid";
 function sharedMid() {
   const sh = G.shared;
@@ -662,16 +682,78 @@ function sharedMid() {
   const sig = sharedSig();
   if (sh.mid && sh.mid.sig === sig) return Promise.resolve(sh.mid);
   if (sh.pending && sh.pending.sig === sig) return sh.pending.p;
+  const notes = sharedNotes(sh);
   const p = (async () => {
     const SH = await SHARE, be = await backend(), d = sh.d, kit = G.kits[G.kit];
-    const bytes = await be.notesMid({ notes: SH.smfNotes(d, SLOTS.map(s => kit[s]), sh.muted), steps: d.steps, usq: d.usq, layout: G.layout });
+    const bytes = await be.notesMid({ notes: SH.smfNotes(d, SLOTS.map(s => kit[s]), sh.muted, notes), steps: d.steps, usq: d.usq, layout: G.layout });
     let bin = ""; for (const x of bytes) bin += String.fromCharCode(x);
     const m = { sig, bytes, url: URL.createObjectURL(new Blob([bytes], { type: "audio/midi" })), data: "data:audio/midi;base64," + btoa(bin), name: sharedName(d) };
     if (G.shared === sh && sharedSig() === sig) { if (sh.mid) URL.revokeObjectURL(sh.mid.url); sh.mid = m; }
+    else URL.revokeObjectURL(m.url);
     return m;
   })();
   sh.pending = { sig, p };
   return p;
+}
+function sharedCells(sh, s, notes) {
+  const d = sh.d, l = SLOTS.indexOf(s), n = d.steps, tickMs = 60000 / d.bpm / 480, col = css(s);
+  const vel = new Array(n).fill(0), off = new Array(n).fill(0), dmin = new Array(n).fill(-1);
+  for (const [k, slot, v, o] of notes) if (slot === l) { vel[k] = v; off[k] = o; }
+  if (faders(d)) for (const [k, slot, dm] of d.cands) if (slot === l) dmin[k] = dm;
+  const moved = faders(d) && sh.density !== d.density;
+  return vel.map((v, k) => {
+    const o = off[k], ms = o * tickMs, was = dmin[k] >= 0 && dmin[k] <= d.density;
+    const mark = moved && dmin[k] >= 0 && (v > 0) !== was ? (v ? " add" : " gone") : "";
+    const from = dmin[k] >= 0 ? ` · written from Density ${dmin[k]} %${mark === " add" ? " (added)" : mark ? " (in the link)" : ""}` : "";
+    const tip = `${NAME[s]} step ${k + 1}: ${v ? `velocity ${v}${o ? `, ${ms > 0 ? "+" : ""}${ms.toFixed(0)} ms` : ""}` : "—"}${from}`;
+    const fill = v ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v / 127).toFixed(2)}"></div>` : "";
+    const tick = v && o ? `<div class="mt" style="left:${Math.max(0, Math.min(100, 50 + 100 * o / 120)).toFixed(1)}%"></div>` : "";
+    return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${v ? "on" : ""}${mark}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
+  }).join("");
+}
+const liveCount = (sh, notes) => notes.filter(x => !(sh.muted >> x[1] & 1)).length;
+const noteWord = n => `${n} note${n === 1 ? "" : "s"}`;
+const thumbAt = (v, max) => `calc(${(v / max * 100).toFixed(2)}% - ${(v / max * 16 - 8).toFixed(1)}px)`;
+function dynSay(v) { return v === 0 ? "every hit at its lane's middle velocity" : v === 100 ? "velocities as heard" : v < 100 ? "accents softened" : "accents stronger"; }
+function sharedSay(sh, notes) {
+  const d = sh.d, n = notes.length;
+  return {
+    dens: sh.density === d.density ? `${noteWord(n)} · as sent` : `${noteWord(n)} · the link has ${d.density} %`,
+    dyn: `${dynSay(sh.dyn)}${sh.dyn === d.dyn ? " · as sent" : ` · the link has ${d.dyn} %`}`,
+  };
+}
+function sharedFaders(sh, notes) {
+  const d = sh.d, say = sharedSay(sh, notes);
+  const knob = (id, label, mean, v, sent, max, sayv, at100) => `<div class="knob" id="k-${id}"><div class="top"><label for="${id}">${label}</label><span class="say">${mean}</span>
+      <button class="mini" id="${id}reset" ${v === sent ? "hidden" : ""} title="back to the link's ${label}">back to ${sent}</button><span class="val">${v} %</span></div>
+    <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}" aria-valuetext="${v} %${v === sent ? ", as sent" : `, the link has ${sent} %`}">
+      ${at100 ? `<span class="tick" style="left:${thumbAt(100, max)}" title="100 %: as heard"></span>` : ""}<span class="sent" style="left:${thumbAt(sent, max)}" title="the link: ${sent} %"></span></div>
+    <div class="say">${sayv}</div></div>`;
+  return `<div class="shape shared">${knob("shdens", "Density", "how many hits become notes", sh.density, d.density, 100, say.dens, false)}
+    <div class="knob dis" title="Feel moves each hit between the grid and the loop's own timing, which only the loop has. The link's notes keep the timing they were sent with.">
+      <div class="top"><span class="lbl">Feel</span><span class="val">as sent</span></div>
+      <div class="rng"><div class="track" aria-hidden="true"></div></div><div class="say">needs the loop${d.match ? ": drop it below" : ""}</div></div>
+    ${knob("shdyn", "Dynamics", "flat → as heard", sh.dyn, d.dyn, 150, say.dyn, true)}</div>`;
+}
+const STATE_SHARED = { true: ["✓ as sent", "the .mid is the one the link was made with"],
+                       false: ["● changed from the link", "Drag MIDI and Download .mid give the notes on the faders"] };
+const sharedState = sh => { const [t, tip] = STATE_SHARED[asSent(sh)]; return `<span class="status${asSent(sh) ? " ok" : ""}" id="shstate" role="status" title="${tip}">${t}</span>`; };
+function patchShared() {
+  const sh = G.shared; if (!sh || !sh.d.ok || !$("count")) return;
+  const notes = sharedNotes(sh), say = sharedSay(sh, notes), d = sh.d;
+  document.querySelectorAll("tr[data-lane]").forEach(tr => { tr.querySelector(".cells").innerHTML = sharedCells(sh, tr.dataset.lane, notes); });
+  $("count").textContent = `${G.kit} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}`;
+  $("shcount").textContent = noteWord(notes.length);
+  const stEl = $("shstate"), [t, tip] = STATE_SHARED[asSent(sh)];
+  if (stEl.textContent !== t) { stEl.textContent = t; stEl.title = tip; stEl.classList.toggle("ok", asSent(sh)); }
+  for (const [id, v, sent] of [["shdens", sh.density, d.density], ["shdyn", sh.dyn, d.dyn]]) {
+    const k = $("k-" + id); if (!k) continue;
+    k.querySelector(".val").textContent = `${v} %`;
+    k.querySelector(":scope > .say").textContent = say[id === "shdens" ? "dens" : "dyn"];
+    $(id + "reset").hidden = v === sent;
+    $(id).setAttribute("aria-valuetext", `${v} %${v === sent ? ", as sent" : `, the link has ${sent} %`}`);
+  }
+  clearTimeout(sh.ready); sh.ready = setTimeout(() => sharedMid().catch(() => {}), 120);
 }
 function renderShared() {
   const sh = G.shared, d = sh && sh.d, main = $("main");
@@ -679,40 +761,33 @@ function renderShared() {
     main.innerHTML = `<div class="empty"><b>${esc(d ? d.error : "")}</b>Or drop a drum loop on the left to make your own.</div>`;
     return;
   }
-  const kit = G.kits[G.kit] || {}, bars = d.steps / 16, tickMs = 60000 / d.bpm / 480, n = d.steps;
-  const vel = Object.fromEntries(SLOTS.map(s => [s, new Array(n).fill(0)])), off = Object.fromEntries(SLOTS.map(s => [s, new Array(n).fill(0)]));
-  for (const [k, slot, v, o] of d.notes) { vel[SLOTS[slot]][k] = v; off[SLOTS[slot]][k] = o; }
-  const live = d.notes.filter(x => !(sh.muted >> x[1] & 1)).length;
+  const kit = G.kits[G.kit] || {}, bars = d.steps / 16, n = d.steps, notes = sharedNotes(sh), v2 = faders(d);
+  const has = Object.fromEntries(SLOTS.map((s, l) => [s, (v2 ? d.cands : d.notes).some(x => x[1] === l)]));
   const title = d.title ? esc(d.title) : "A shared pattern";
-  let html = `<div class="banner"><div class="bt"><b>${title}</b><p>${bpmText(d.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"} · ${d.notes.length} note${d.notes.length === 1 ? "" : "s"}. The MIDI came in the link; no audio was shared.</p></div>
-    <span class="spacer"></span>
+  let html = `<div class="banner"><div class="bt"><b>${title}</b><p>${bpmText(d.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"} · <span id="shcount">${noteWord(notes.length)}</span>. The MIDI came in the link; no audio was shared.</p></div>
+    <span class="spacer"></span>${v2 ? sharedState(sh) : ""}
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: the MIDI you see, with this kit and tracks">${ICON.grip}Drag MIDI</div>
     <button class="btn" id="saveone" title="download this pattern's .mid">${ICON.down}Download .mid</button>
     <button class="mini" id="sharedclose" title="close it (the link comes off the address bar)">Close</button></div>`;
   html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${G.playing ? ICON.stop : ICON.play}</button>
     <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
     <div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
-    <span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${live} notes</span></div>`;
+    <span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}</span></div>`;
   html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
     Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell);flex:none">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
     `</div></td><td class="note">note</td><td></td></tr>`;
   [...SLOTS].reverse().forEach(s => {
-    const l = SLOTS.indexOf(s), has = vel[s].some(Boolean);
+    const l = SLOTS.indexOf(s);
     if (s === "perc") html += `<tr class="sep"><td colspan="4"><div class="rule"></div></td></tr>`;
-    if (l >= 5 && !has) return;
+    if (l >= 5 && !has[s]) return;
     const m = !!(sh.muted >> l & 1), col = css(s);
-    const cells = vel[s].map((v, k) => {
-      const o = off[s][k], ms = o * tickMs;
-      const tip = `${NAME[s]} step ${k + 1}: ${v ? `velocity ${v}${o ? `, ${ms > 0 ? "+" : ""}${ms.toFixed(0)} ms` : ""}` : "—"}`;
-      const fill = v ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v / 127).toFixed(2)}"></div>` : "";
-      const tick = v && o ? `<div class="mt" style="left:${Math.max(0, Math.min(100, 50 + 100 * o / 120)).toFixed(1)}%"></div>` : "";
-      return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${v ? "on" : ""}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
-    }).join("");
     html += `<tr data-lane="${s}" class="${m ? "muted" : ""}"><td class="lname"><div class="nm"><span class="sw" style="background:${col}"></span><span>${NAME[s]}</span></div></td>
-      <td class="cellsc"><div class="cells">${cells}</div></td><td class="note">${kit[s]} ${noteName(kit[s])}</td>
+      <td class="cellsc"><div class="cells">${sharedCells(sh, s, notes)}</div></td><td class="note">${kit[s]} ${noteName(kit[s])}</td>
       <td class="ms"><button class="${m ? "on" : ""}" data-sm="${l}" aria-label="Mute ${NAME[s]}" aria-pressed="${m}" title="mute (a muted lane isn't in the .mid)">M</button></td></tr>`;
   });
-  html += `</table></div><div class="sharednote">Plays on the page's own drum sounds. Kit and Tracks (in the Export menu) and M change the .mid. Density, Feel, Dynamics, trims and roles need the loop itself.</div></div>`;
+  html += `</table></div>`;
+  html += v2 ? `${sharedFaders(sh, notes)}<div class="sharednote">Plays on the page's own drum sounds. Density, Dynamics, M, and Kit and Tracks (in the Export menu) change the .mid. A dashed step isn't in the link's notes: filled = added by a higher Density, empty = left out by a lower one. Feel, trims and roles need the loop itself.</div></div>`
+    : `<div class="sharednote">Plays on the page's own drum sounds. Kit and Tracks (in the Export menu) and M change the .mid. Density, Feel, Dynamics, trims and roles need the loop itself.</div></div>`;
   if (d.match) html += `<div class="drop match" id="matchdrop"><b>Have this loop?</b> Drop it here to open it with the sender's settings and edit it fully.<br>Only an identical file matches · nothing is uploaded · or <button class="link" id="matchpick">choose the file</button></div>`;
   html += `<div class="drop make"><b>Make your own:</b> drop a drum loop on the left and get its MIDI. It never leaves your computer.</div>`;
   main.innerHTML = html;
@@ -721,6 +796,12 @@ function renderShared() {
   const sndSeg = v => { G.snd = v; setSeg("snd", G.snd, sndSeg); };
   setSeg("snd", G.snd, sndSeg);
   document.querySelectorAll("[data-sm]").forEach(el => el.onclick = () => { sh.muted ^= 1 << +el.dataset.sm; renderShared(); const b = document.querySelector(`[data-sm="${el.dataset.sm}"]`); if (b) b.focus(); });
+  if (v2) {
+    $("shdens").oninput = e => { sh.density = +e.target.value; patchShared(); };
+    $("shdyn").oninput = e => { sh.dyn = +e.target.value; patchShared(); };
+    $("shdensreset").onclick = () => { sh.density = d.density; $("shdens").value = d.density; patchShared(); $("shdens").focus(); };
+    $("shdynreset").onclick = () => { sh.dyn = d.dyn; $("shdyn").value = d.dyn; patchShared(); $("shdyn").focus(); };
+  }
   $("sharedclose").onclick = () => { leaveShared(); renderAll(); };
   $("saveone").onclick = async () => { try { const m = await sharedMid(); downloadUrl(m.url, m.name); toast(`Downloaded <b>${esc(m.name)}</b>`); } catch (e) { fail(e, "Download"); } };
   const dr = $("dragmidi");
@@ -745,11 +826,13 @@ function renderShared() {
 function startShared() {
   const sh = G.shared, d = sh && sh.d; if (!d || !d.ok) return;
   audioReady();
-  const six = 60 / d.bpm / 4, tick = six / 120, n = d.steps, at = Array.from({ length: n }, () => []);
-  for (const x of d.notes) at[x[0]].push(x);
+  const six = 60 / d.bpm / 4, tick = six / 120, n = d.steps;
+  let at = null, from = null;
   nextT = ctx.currentTime + .08; stepI = 0;
   timer = setInterval(() => {
     if (G.shared !== sh || !G.playing) return;
+    const notes = sharedNotes(sh);
+    if (notes !== from) { from = notes; at = Array.from({ length: n }, () => []); for (const x of notes) at[x[0]].push(x); }
     while (nextT < ctx.currentTime + .12) {
       const k = stepI % n;
       for (const [, slot, vel, off] of at[k]) if (!(sh.muted >> slot & 1)) voice(SLOTS[slot], Math.max(ctx.currentTime, nextT + Math.max(-k * 120, off) * tick), vel);

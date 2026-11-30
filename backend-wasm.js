@@ -1,4 +1,5 @@
 import { LANES, MAX_SECONDS } from "./l2m-engine.js";
+import { notesOf } from "./share.js";
 
 export { LANES };
 export const NAMES = { kick: "Kick", snare: "Snare", chat: "Closed Hat", ohat: "Open Hat", perc: "Perc", clap: "Clap",
@@ -132,6 +133,22 @@ export function laneTiming(T, R, written, six) {
   const late = swing !== null ? (swing - 50) / 50 * six : 0;
   const resid = [...on.map(k => Math.abs(T[k] - push)), ...off.map(k => Math.abs(T[k] - push - late))].sort((x, y) => x - y);
   return { push, swing, tight: resid[Math.floor(resid.length / 2)], n };
+}
+
+export function shareTable(levelsByD, steps) {
+  if (!Array.isArray(levelsByD) || levelsByD.length !== 101) throw new Error("the Density table needs 0..100");
+  const out = [];
+  for (let k = 0; k < steps; k++)
+    LANES.forEach((s, l) => {
+      let dmin = -1, level = 0;
+      for (let d = 0; d <= 100; d++) {
+        const v = ((levelsByD[d][s] || [])[k] | 0);
+        if (dmin < 0) { if (v > 0) { dmin = d; level = v; } }
+        else if (v !== level) throw new Error("a step's level moved with Density");
+      }
+      if (dmin >= 0) out.push([k, l, dmin, level]);
+    });
+  return out;
 }
 
 const CRC = (() => { const t = new Uint32Array(256);
@@ -269,7 +286,8 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     const old = mids.get(path);
     if (old && old.url) try { URL.revokeObjectURL(old.url); } catch (e) { }
     const url = midUrl(bytes);
-    mids.set(path, { bytes, url, id: j.id, share: { bpm: args.bpm, steps: args.steps, swing: args.swing, kit, single: args.layout === "single", coreNotes } });
+    mids.set(path, { bytes, url, id: j.id, args, ui,
+                     share: { bpm: args.bpm, steps: args.steps, swing: args.swing, kit, single: args.layout === "single", coreNotes } });
     let notes = 0;
     for (const v of Object.values(levels)) for (const x of v) if (x) notes++;
     let bin = ""; for (const x of bytes) bin += String.fromCharCode(x);
@@ -362,7 +380,23 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     return { error: `${p}: not in the web app (it needs the local loop2midi)` };
   }
 
-  const shareOf = path => (mids.get(path) || {}).share || null;
+  async function shareOf(path, levelsByD) {
+    const m = mids.get(path);
+    if (!m) return null;
+    if (m.share.cands) return m.share;
+    const { args, ui } = m, density = ui.density, dyn = args.dyn;
+    if (!(Number.isInteger(density) && density >= 0 && density <= 100)) throw new Error("Density must be a whole number from 0 to 100 for a link");
+    if (!(Number.isInteger(dyn) && dyn >= 0 && dyn <= 150)) throw new Error("Dynamics must be a whole number from 0 to 150 for a link");
+    const cands = shareTable(levelsByD, args.steps);
+    for (const s of LANES)
+      for (let k = 0; k < args.steps; k++) if (((args.levels[s] || [])[k] | 0) !== ((levelsByD[density][s] || [])[k] | 0)) throw new Error("the loop changed since it was saved");
+    const all = Object.fromEntries(LANES.map(s => [s, levelsByD[100][s] || []]));
+    const { notes } = await pool.run("midNotes", { ...args, levels: all });
+    const off = new Map(notesOf(notes, args.bpm).map(([k, slot, , o]) => [slot * 256 + k, o]));
+    m.share.density = density; m.share.dyn = dyn;
+    m.share.cands = cands.map(([k, slot, dmin, level]) => [k, slot, dmin, level, off.get(slot * 256 + k)]);
+    return m.share;
+  }
   async function matchOf(id) {
     const lp = loops.get(id);
     if (!lp) throw new Error("no such loop (drop it again)");
