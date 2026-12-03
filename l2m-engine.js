@@ -57,6 +57,14 @@ export async function createEngine(factory, opts = {}) {
       const notes = JSON.parse(str(M._l2m_notes_json()));
       return { mid: midBytes(layout === "single", repeat), notes };
     },
+    excerpt(pcm, sr) {
+      const x = pcm instanceof Float32Array ? pcm : Float32Array.from(pcm);
+      const p = M._malloc(4 * x.length || 4);
+      try {
+        M.HEAPF32.set(x, p >> 2);
+        return json(M._l2m_excerpt(p, x.length, sr));
+      } finally { M._free(p); }
+    },
     notesMid({ notes, steps, usq, layout }, repeat = 1) {
       const n = notes.length / 5, p = M._malloc(4 * notes.length || 4);
       try {

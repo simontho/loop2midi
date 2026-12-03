@@ -916,7 +916,7 @@ function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = G.
 function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); setPlayButton(); }
 function restart() { if (G.playing) { stop(); start(); } }
 document.addEventListener("keydown", ev => {
-  if (ev.key !== " " || G.mode !== "loops" || !["loop", "shared"].includes(G.view) || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (ev.key !== " " || G.mode !== "loops" || document.body.classList.contains("listen-open") || !["loop", "shared"].includes(G.view) || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const t = ev.target;
   if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable) return;
   if (t.closest && t.closest("button, a, [role=button], [role=slider]") && t.matches(":focus-visible") && t.id !== "play") return;
@@ -1118,6 +1118,11 @@ async function init() {
     openBatch(folder, fs.map(f => ({ file: f, rel: f.webkitRelativePath.split("/").slice(1).join("/") }))); };
   renderAll();
   if (STATIC) {
+    import("./listen.js").then(m => m.mountListen({
+      backend, esc, kit: () => G.kit, layout: () => G.layout,
+      stopPage: () => { if (G.playing) togglePlay(); },
+      addKept: async f => { await addFiles([f]); const i = DATA.length - 1; if (DATA[i] && DATA[i].lanes) { G.sel = i; renderAll(); } },
+    })).catch(e => console.warn("Listen unavailable:", e));
     if (location.hash.startsWith("#s=")) openShared(location.hash);
     window.addEventListener("hashchange", () => {
       if (location.hash.startsWith("#s=")) openShared(location.hash);

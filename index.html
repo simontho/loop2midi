@@ -33,8 +33,10 @@
         <input type="file" id="sheetfile" accept=".tsv,.txt,text/tab-separated-values" hidden></div>
     </div>
   </div>
+  <button class="btn staticonly" id="listenbtn" hidden aria-expanded="false" aria-controls="listen" title="read drums from a tab or an input"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><span class="lt">Listen</span></button>
   <button class="btn primary loopsonly" id="saveall"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="saveallt">Save all</span></button>
 </header>
+<section class="listen" id="listen" aria-label="Listen" hidden></section>
 <div class="layout">
   <aside class="songonly">
     <div class="drop" id="songdrop"><b>Drop a song here</b><br>any length · WAV, AIFF, MP3, FLAC · or <button class="link" id="songpick">choose a file</button>
