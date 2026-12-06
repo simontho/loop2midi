@@ -42,7 +42,7 @@ export async function createEngine(factory, opts = {}) {
       return { ...r, pattern, mid: midBytes(layout === "single") };
     },
     mid(args, repeat = 1) { return this.midNotes(args, repeat).mid; },
-    midNotes({ levels, timing, steps, bpm, swing, kit, feel, dyn, layout }, repeat = 1) {
+    midNotes({ levels, timing, steps, bpm, swing, swing_found, kit, feel, dyn, layout }, repeat = 1) {
       const n = LANES.length * steps;
       const lp = M._malloc(4 * n), tp = M._malloc(8 * n);
       try {
@@ -52,7 +52,7 @@ export async function createEngine(factory, opts = {}) {
             M.HEAPF64[(tp >> 3) + l * steps + k] = +((timing && timing[s] && timing[s][k]) || 0);
           }
         });
-        M._l2m_levels_notes(lp, tp, steps, bpm, swing, kit, feel, dyn);
+        M._l2m_levels_notes(lp, tp, steps, bpm, swing, swing_found ?? swing, kit, feel, dyn);
       } finally { M._free(lp); M._free(tp); }
       const notes = JSON.parse(str(M._l2m_notes_json()));
       return { mid: midBytes(layout === "single", repeat), notes };

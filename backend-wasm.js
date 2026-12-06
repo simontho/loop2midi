@@ -209,10 +209,11 @@ export function pinsOf(r, outBars) {
   if (outBars) pins.out_bars = String(outBars);
   return pins;
 }
+const swingUsedOf = s => s.source === "override" || (s.confidence >= 0.6 && Math.abs(s.value - 50) >= 4) ? +s.value : 50;
 export function analyseLoop(text, r) {
   const a = JSON.parse(text);
   const sw = r.swing ?? "auto";
-  if (!["", "auto", null].includes(sw)) a.swing = { value: parseFloat(sw), source: "override", confidence: 1.0, detail: { suggested: a.swing.value } };
+  if (!["", "auto", null].includes(sw)) a.swing = { value: parseFloat(sw), source: "override", confidence: 1.0, detail: { suggested: a.swing.value, found: swingUsedOf(a.swing) } };
   a.ui = uiOf(r);
   return a;
 }
@@ -280,6 +281,7 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     const levels = {};
     for (const s of LANES) if (j.lanes[s]) levels[s] = j.lanes[s].map(v => Math.trunc(+v));
     const args = { levels, timing: j.timing, steps: Math.trunc(+j.steps), bpm: +j.bpm, swing: +(j.swing ?? 50),
+      swing_found: +(j.swing_found ?? j.swing ?? 50),
       kit, feel: +(j.feel || 0), dyn: j.dyn === null || j.dyn === undefined ? 100 : +j.dyn, layout: j.layout || "tracks" };
     const { mid: bytes, notes: coreNotes } = await pool.run("midNotes", args);
     const path = join(dirname(lp.relpath || ""), stemOf(lp.name) + ".mid");

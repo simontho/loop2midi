@@ -104,7 +104,8 @@ function hitsOf(i) {
 const sixMs = a => 60000 / a.tempo.value / 4;
 function shapedMs(a, f, k, raw) {
   const six = sixMs(a), q = k % 2 ? (swingUsed(a) - 50) / 50 * six : 0, lim = Math.max(0.45 * six, Math.abs(q));
-  return Math.max(-lim, Math.min(lim, q + f * ((raw || 0) - q)));
+  const qf = k % 2 ? (swingFound(a) - 50) / 50 * six : 0;
+  return Math.max(-lim, Math.min(lim, q + f * ((raw || 0) - qf)));
 }
 function shapedLevels(row, d) {
   const on = row.filter(v => v > 0).sort((x, y) => x - y); if (!on.length) return row.map(() => 0);
@@ -528,12 +529,13 @@ async function addPaths(paths) {
 window.addPaths = addPaths;
 
 function swingUsed(a) { const s = a.swing; return s.source === "override" || (s.confidence >= .6 && Math.abs(s.value - 50) >= 4) ? s.value : 50; }
+function swingFound(a) { const s = a.swing; return s.source === "override" ? +((s.detail && s.detail.found) ?? s.value) : swingUsed(a); }
 
 function payload(i) {
   const a = DATA[i], st = S[i], { L, H } = hitsOf(i), lanes = {}, timing = {};
   for (const s of SLOTS) { lanes[s] = st.mute[s] ? H[s].map(() => 0) : H[s]; timing[s] = L[s].timing_ms; }
   return { id: a.id, lanes, timing, bpm: a.tempo.value, steps: L.kick.rel.length, layout: G.layout, kit: G.kit,
-           swing: swingUsed(a), feel: st.feel, dyn: st.dyn,
+           swing: swingUsed(a), swing_found: swingFound(a), feel: st.feel, dyn: st.dyn,
            ui: { roles: st.roles, density: st.density, trims: st.trim, exp: st.exp, feel: st.feel, dyn: st.dyn } };
 }
 async function save(i, quiet = false) {
