@@ -138,7 +138,7 @@ function miniGrid(c) {
   let h = `<div class="mg" style="grid-template-columns:repeat(${n},${n > 32 ? 5 : 7}px)">`;
   for (const l of [...lanes].reverse()) for (let k = 0; k < n; k++) {
     const v = c.hits[l][k];
-    h += `<i class="${k % 16 === 0 && k ? "bl" : ""}" style="${n > 32 ? "width:5px;" : ""}${v ? `background:${css(l)};opacity:${(0.35 + 0.65 * v / 93).toFixed(2)}` : ""}" title="${NAME[l]}"></i>`;
+    h += `<i class="${k % 16 === 0 && k ? "bl" : ""}" style="${n > 32 ? "width:5px;" : ""}${v ? `background:var(--sq-${l});opacity:${(0.25 + 0.75 * v / 93).toFixed(2)}` : ""}" title="${NAME[l]}"></i>`;
   }
   return h + "</div>";
 }
@@ -201,14 +201,14 @@ function drawStrip(e) {
     g.fillStyle = css("faint"); g.globalAlpha = 0.9; const rh = Math.min(1.6, b.rest) / 1.6 * 30; g.fillRect(i * bw, mid + 1, Math.max(1, bw - .5), rh);
   });
   g.globalAlpha = 1;
-  g.fillStyle = css("dim"); g.font = "10px -apple-system";
+  g.fillStyle = css("dim"); g.font = "10px Verdana, sans-serif";
   for (let i = 0; i < n; i += 16) g.fillText(String(i + 1), i * bw + 2, H - 2);
   const rows = { 1: 0, 2: 1, 4: 2 }, all = songClips(e).filter(c => SG.lens.has(c.bars));
   all.forEach(c => {
     const k = SG.keep[clipKey(e, c)], y = 2 + rows[c.bars] * 3;
-    g.strokeStyle = k === "keep" ? css("ok") : k === "drop" ? "#3a3f46" : "#e4e6e9";
+    g.strokeStyle = k === "keep" ? css("ok") : k === "drop" ? css("hair") : css("text");
     g.lineWidth = 2; g.strokeRect((c.bar - 1) * bw, y, c.bars * bw, mid - y + 32);
-    if (SG.playing === clipKey(e, c)) { g.fillStyle = "#e8a33d44"; g.fillRect((c.bar - 1) * bw, y, c.bars * bw, mid - y + 32); }
+    if (SG.playing === clipKey(e, c)) { g.fillStyle = css("accent"); g.globalAlpha = .27; g.fillRect((c.bar - 1) * bw, y, c.bars * bw, mid - y + 32); g.globalAlpha = 1; }
   });
   cv.onclick = ev => {
     const x = ev.clientX - cv.getBoundingClientRect().left, bar = Math.floor(x / bw) + 1;

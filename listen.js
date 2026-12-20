@@ -281,6 +281,7 @@ export function mountListen(app) {
         <button class="play" id="lplay" aria-label="Play (Space)" title="play / stop (Space)"></button>
         <div class="seg" id="lhear" role="group" aria-label="Hear"><button data-v="audio">Audio</button><button data-v="both">Both</button><button data-v="midi">MIDI</button></div>
         <span class="notes">Pause the source while you listen back: the page can't pause a tab.</span>
+        ${app.squares("lsq")}
       </div>
       <div class="lfacts">
         <div class="lfact"><span class="lk">Tempo</span><span class="lval"><b id="lbpm"></b> bpm</span>
@@ -299,6 +300,7 @@ export function mountListen(app) {
     $("lhear").querySelectorAll("button").forEach(b => b.onclick = () => hear(b.dataset.v));
     hear(L.hear);
     $("lplay").onclick = togglePlay;
+    app.wireSquares();
     for (const [id, key] of [["ldens", "density"], ["lkick", "kick"], ["lsnare", "snare"]])
       $(id).oninput = e => { L.R[key] = +e.target.value; paint(false); };
     $("lhalf").onclick = () => reread(L.R, L.R.k - 1, L.R.shift);
@@ -324,9 +326,10 @@ export function mountListen(app) {
       $("lbar1").textContent = shiftText(R.shift);
       $("lbars").textContent = `${bars} bar${bars === 1 ? "" : "s"}${R.k ? ` (${R.k < 0 ? "÷" : "×"}${2 ** Math.abs(R.k)})` : ""}`;
       const n = levels.kick.length;
-      $("lgrid").innerHTML = `<thead><tr><th></th>${Array.from({ length: n }, (_, k) => `<td class="num">${k % 4 === 0 ? k / 4 % 4 + 1 : ""}</td>`).join("")}</tr></thead><tbody>` +
-        [...LANES].reverse().map(s => `<tr data-lane="${s}"><th><button class="lane" data-solo="${s}" aria-pressed="false" title="Solo ${NAMES[s]} (preview only)"><span class="sw" style="background:var(--${s})"></span>${NAMES[s]}</button></th>${
-          levels[s].map((_, k) => `<td class="lc${k % 4 === 0 ? " beat" : ""}${k % 16 === 0 && k ? " bar" : ""}" data-k="${k}"></td>`).join("")}</tr>`).join("") + "</tbody>";
+      const gap = k => k % 16 === 0 && k ? '<td class="lsp" aria-hidden="true"></td>' : "";
+      $("lgrid").innerHTML = `<thead><tr><th></th>${Array.from({ length: n }, (_, k) => `${gap(k)}<td class="num">${k % 4 === 0 ? k / 4 % 4 + 1 : ""}</td>`).join("")}</tr></thead><tbody>` +
+        [...LANES].reverse().map(s => `<tr data-lane="${s}"><th><button class="lane" data-solo="${s}" aria-pressed="false" title="Solo ${NAMES[s]} (preview only)">${NAMES[s]}</button></th>${
+          levels[s].map((_, k) => `${gap(k)}<td class="lc${k % 4 === 0 ? " beat" : ""}" data-k="${k}"></td>`).join("")}</tr>`).join("") + "</tbody>";
       $("lgrid").querySelectorAll("[data-solo]").forEach(b => b.onclick = () => { L.solo = L.solo === b.dataset.solo ? null : b.dataset.solo; paint(false); });
     }
     for (const s of LANES) {
@@ -334,7 +337,7 @@ export function mountListen(app) {
       tr.classList.toggle("dim", !!L.solo && L.solo !== s);
       tr.querySelector("[data-solo]").setAttribute("aria-pressed", String(L.solo === s));
       tr.querySelectorAll("td.lc").forEach((td, k) => { const v = levels[s][k];
-        td.classList.toggle("on", !!v); td.style.background = v ? `color-mix(in srgb, var(--${s}) ${Math.round(40 + 60 * v / 93)}%, var(--cellbg))` : ""; });
+        td.classList.toggle("on", !!v); td.style.backgroundImage = v ? `linear-gradient(color-mix(in srgb, var(--sq-${s}) ${(25 + 75 * v / 93).toFixed(1)}%, transparent) 0 0)` : ""; });
     }
   }
 
@@ -353,8 +356,8 @@ export function mountListen(app) {
   }
   function lightStep(k, at) {
     const t = setTimeout(() => { PH.delete(t); if (!L.playing) return;
-      panel.querySelectorAll(".lc.play").forEach(c => c.classList.remove("play"));
-      panel.querySelectorAll(`.lc[data-k="${k}"]`).forEach(c => c.classList.add("play")); }, Math.max(0, (at - pctx.currentTime) * 1000));
+      panel.querySelectorAll(".lc.now").forEach(c => c.classList.remove("now"));
+      panel.querySelectorAll(`.lc[data-k="${k}"]`).forEach(c => c.classList.add("now")); }, Math.max(0, (at - pctx.currentTime) * 1000));
     PH.add(t);
   }
   function startPlay() {
@@ -385,9 +388,9 @@ export function mountListen(app) {
     clearInterval(ptimer); ptimer = null;
     for (const t of PH) clearTimeout(t); PH.clear();
     if (psrc) { try { psrc.stop(); } catch (e) { } psrc = null; }
-    panel.querySelectorAll(".lc.play").forEach(c => c.classList.remove("play"));
+    panel.querySelectorAll(".lc.now").forEach(c => c.classList.remove("now"));
   }
-  const PLAY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>`, STOP = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`;
+  const PLAY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l16 9-16 9z"/></svg><span>Play</span>`, STOP = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg><span>Stop</span>`;
   function setPlayIcon() { const b = $("lplay"); if (!b) return; b.innerHTML = L.playing ? STOP : PLAY; b.setAttribute("aria-label", `${L.playing ? "Stop" : "Play"} (Space)`); }
   function togglePlay() {
     if (!L.R) return;

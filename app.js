@@ -11,14 +11,18 @@ const css = v => getComputedStyle(document.documentElement).getPropertyValue("--
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const DEFAULT_DENSITY = 72;
+const sq = s => `var(--sq-${s})`;
+const lvl = v => (0.25 + 0.75 * v).toFixed(2);
+const SHORT = { kick: "Kick", snare: "Snare", chat: "C hat", ohat: "O hat", perc: "Perc", clap: "Clap", cymbal: "Crash", lowperc: "Toms" };
+const playLabel = on => on ? `${ICON.stop}<span>Stop</span>` : `${ICON.play}<span>Play</span>`;
 const FLAG_TEMPO = 0.55;
 const SURE = 0.8;
 const ICON = {
   sliders: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>`,
   down: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>`,
   grip: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".6"/><circle cx="15" cy="6" r=".6"/><circle cx="9" cy="12" r=".6"/><circle cx="15" cy="12" r=".6"/><circle cx="9" cy="18" r=".6"/><circle cx="15" cy="18" r=".6"/></svg>`,
-  play: `<svg viewBox="0 0 24 24" aria-hidden="true" style="margin-left:2px"><path d="M7 5l12 7-12 7z"/></svg>`,
-  stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg>`,
+  play: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l16 9-16 9z"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg>`,
   link: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14l4-4M8.5 11.5l-2 2a3.5 3.5 0 005 5l2-2M15.5 12.5l2-2a3.5 3.5 0 00-5-5l-2 2"/></svg>`,
 };
 
@@ -39,6 +43,18 @@ function newState(a) {
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 G.more = store.get("l2m.more") === "1";
+G.squares = store.get("l2m.squares") === "color" ? "color" : "grey";
+document.body.classList.toggle("sq-color", G.squares === "color");
+const SQUARES = id => `<div class="tgrp"><span id="${id}l">Squares</span><div class="seg" id="${id}" data-sq role="group" aria-labelledby="${id}l"><button data-v="grey">Grey</button><button data-v="color">Color</button></div></div>`;
+function markSquares() {
+  document.querySelectorAll(".seg[data-sq] button").forEach(b => { const on = b.dataset.v === G.squares; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+}
+function setSquares(v) {
+  G.squares = v === "color" ? "color" : "grey"; store.set("l2m.squares", G.squares);
+  document.body.classList.toggle("sq-color", G.squares === "color");
+  markSquares();
+}
+function wireSquares() { document.querySelectorAll(".seg[data-sq] button").forEach(b => b.onclick = () => setSquares(b.dataset.v)); markSquares(); }
 
 const STATIC = !!window.L2M_STATIC;
 const backend = () => window.L2M_BACKEND;
@@ -264,19 +280,18 @@ function laneSub(i, s, L, H) {
   return `<div class="tm">${pre ? esc(pre) + (tm ? " · " : "") : ""}${tm}</div>`;
 }
 function laneCells(i, s, L, H) {
-  const a = DATA[i], st = S[i], lane = L[s], col = css(s);
+  const a = DATA[i], st = S[i], lane = L[s], col = sq(s);
   return lane.rel.map((v, k) => {
     const on = H[s][k] > 0, tm = lane.timing_ms[k];
     const tip = `${NAME[s]} step ${k + 1}: ${v > 0 ? Math.round(v * 100) + " %" + (tm ? `, ${tm > 0 ? "+" : ""}${tm} ms` : "") + (on ? "" : " (under the threshold)") : "—"}`;
-    const fill = v > 0 ? (on ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v).toFixed(2)}"></div>`
-                             : `<div class="g" style="background:${col};opacity:${(0.4 + 0.45 * v).toFixed(2)}"></div>`) : "";
+    const fill = v > 0 ? (on ? `<div class="f" style="background:${col};opacity:${lvl(v)}"></div>` : `<div class="g"></div>`) : "";
     const tick = on && st.feel > 0 ? `<div class="mt" style="left:${(50 + 100 * shapedMs(a, st.feel / 100, k, tm) / sixMs(a)).toFixed(1)}%"></div>` : "";
     return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${on ? "on" : ""}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
   }).join("");
 }
 function stripInner(i, s, L) {
-  const lane = L[s], t = thrOf(i, s), col = css(s);
-  const dots = lane.rel.map(v => v > 0 ? `<span class="d" style="left:${(v * 100).toFixed(1)}%;background:${v >= t ? col : css("dim")};opacity:${v >= t ? 1 : .5}"></span>` : "").join("");
+  const lane = L[s], t = thrOf(i, s), col = sq(s);
+  const dots = lane.rel.map(v => v > 0 ? `<span class="d" style="left:${(v * 100).toFixed(1)}%;background:${v >= t ? col : "var(--dim)"};opacity:${v >= t ? 1 : .5}"></span>` : "").join("");
   return `<div class="dimz" style="width:${(t * 100).toFixed(1)}%"></div>${dots}` +
     (lane.knee > 0 ? `<span class="kn" style="left:${(lane.knee * 100).toFixed(1)}%"></span>` : "") +
     `<span class="t" style="left:${(t * 100).toFixed(1)}%"></span>`;
@@ -287,9 +302,9 @@ function stripAria(i, s, L) {
 }
 const isMuted = (st, s) => st.mute[s] || (Object.values(st.solo).some(Boolean) && !st.solo[s]);
 function laneRow(i, s, L, H) {
-  const st = S[i], kit = G.kits[G.kit] || {}, col = css(s), ar = stripAria(i, s, L);
+  const st = S[i], kit = G.kits[G.kit] || {}, ar = stripAria(i, s, L);
   const nm = ROLES[s] ? `<select data-role="${s}" aria-label="${NAME[s]} lane plays as">${ROLES[s].map(o => `<option value="${o}" ${st.roles[s] === o ? "selected" : ""}>${NAME[o]}</option>`).join("")}</select>` : `<span>${NAME[s]}</span>`;
-  return `<tr data-lane="${s}" class="${isMuted(st, s) ? "muted" : ""}"><td class="lname"><div class="nm"><span class="sw" style="background:${col}"></span>${nm}</div><div class="tmw">${laneSub(i, s, L, H)}</div></td>
+  return `<tr data-lane="${s}" class="${isMuted(st, s) ? "muted" : ""}"><td class="lname"><div class="nm">${nm}</div><div class="tmw">${laneSub(i, s, L, H)}</div></td>
     <td class="cellsc"><div class="cells">${laneCells(i, s, L, H)}</div></td>
     <td class="thr"><div class="strip" role="slider" tabindex="0" data-thr="${s}" aria-label="${NAME[s]} threshold" aria-valuemin="2" aria-valuemax="100" aria-valuenow="${ar.now}" aria-valuetext="${ar.text}"
       title="${NAME[s]}'s threshold: drag, or ← → (Shift: 5 %). ▲ = the suggested threshold (knee)">${stripInner(i, s, L)}</div></td>
@@ -299,6 +314,7 @@ function laneRow(i, s, L, H) {
 const noteCount = (st, H) => Object.entries(H).filter(([s]) => !st.mute[s]).reduce((t, [, r]) => t + r.filter(Boolean).length, 0);
 function countText(i, H) { const a = DATA[i], n = a.lanes.kick.rel.length; return `${(+a.tempo.value).toFixed(2)} bpm · ${n / 16} bar${n > 16 ? "s" : ""} · ${noteCount(S[i], H)} notes`; }
 
+const thumbAt = (v, max) => `calc(${(v / max * 100).toFixed(2)}% - ${(v / max * 14 - 7).toFixed(1)}px)`;
 function shapeSay(a, st) {
   const sw = swingUsed(a);
   return {
@@ -311,7 +327,7 @@ function shapeSay(a, st) {
 function shapeRow(a, st) {
   const say = shapeSay(a, st);
   const knob = (id, label, mean, v, max, sayv, tick) => `<div class="knob" id="k-${id}"><div class="top"><label for="${id}">${label}</label><span class="say">${mean}</span><span class="val">${v} %</span></div>
-    <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}">${tick ? `<span class="tick" style="left:calc(${(100 / 150 * 100).toFixed(2)}% - ${(100 / 150 * 16 - 8).toFixed(1)}px)" title="100 %: the loop"></span>` : ""}</div>
+    <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}">${tick ? `<span class="tick" style="left:${thumbAt(100, 150)}" title="100 %: the loop"></span>` : ""}</div>
     <div class="say">${sayv}</div></div>`;
   return `<div class="shape">${knob("dens", "Density", "how many hits become notes", st.density, 100, say.dens, false)}
     ${knob("feel", "Feel", "quantised → the loop's timing", st.feel, 150, say.feel, true)}
@@ -351,17 +367,17 @@ function renderMain() {
     ${card("Source", a.kind, `<select data-f="kind" aria-label="Source">${opts.map(([v, t]) => `<option value="${v}" ${v === kind ? "selected" : ""}>${t}</option>`).join("")}</select>`, "",
            { field: "kind", noWhy: true, below: (a.kind.detail && a.kind.detail.hint ? `<div class="why">${esc(a.kind.detail.hint)}</div>` : "") + (cutHint(a) ? `<div class="chiprow">${cutHint(a)}</div>` : "") })}
   </div>`;
-  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${G.playing ? ICON.stop : ICON.play}</button>
+  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${playLabel(G.playing)}</button>
     <label class="vol">Loop <input type="range" min="0" max="100" value="${G.vloop}" id="vloop" aria-label="Loop volume"></label>
     <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
     <div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
     <div class="tgrp"><span id="startl">From</span><div class="seg" id="start" role="group" aria-labelledby="startl"><button data-v="bar1">Bar 1</button><button data-v="loop">Loop start</button></div></div>
-    <span class="spacer"></span><span class="count" id="count">${countText(i, H)}</span></div>`;
+    ${SQUARES("sq")}<span class="spacer"></span><span class="count" id="count">${countText(i, H)}</span></div>`;
   html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
-    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell);flex:none">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
+    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="stn">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
     `</div></td><td class="thr">threshold</td><td class="note">note</td><td></td></tr>`;
   const folded = ["lowperc", "cymbal", "clap"].filter(s => !laneShown(i, s, L));
-  if (folded.length) html += `<tr class="rolesline"><td colspan="5"><div class="rl"><span class="chipline">${[...folded].reverse().map(s => `<span class="ch"><span class="dot" style="background:var(--${s})"></span>${NAME[s]}</span>`).join("")}</span>
+  if (folded.length) html += `<tr class="rolesline"><td colspan="5"><div class="rl"><span class="chipline">${[...folded].reverse().map(s => `<span class="ch">${NAME[s]}</span>`).join("")}</span>
     <span>empty: fill ${folded.length > 1 ? "them" : "it"} from the ${folded.map(s => ({ clap: "Snare", cymbal: "Open Hat", lowperc: "Perc" }[s])).reverse().join(", ").replace(/, ([^,]*)$/, " or $1")} menu${folded.length > 1 ? "s" : ""}</span></div></td></tr>`;
   [...SLOTS].reverse().forEach(s => {
     if (s === "perc") html += `<tr class="sep"><td colspan="5"><div class="rule"></div></td></tr>`;
@@ -375,7 +391,7 @@ function renderMain() {
         <label class="vol" title="fine phase: ms the grid starts after the loop's first sample">Offset <input type="number" step="1" value="${a.offset_ms.value}" data-f="offset_ms" aria-label="Offset, ms"> ms</label>
         ${a.offset_ms.source === "override" ? `<button class="mini" data-reset="offset_ms" aria-label="Offset: back to the suggestion">↺</button>` : ""}
         ${cutRow(a)}</div>
-      <div class="legend"><span><span class="lg" style="background:var(--kick)"></span>shade = level (velocity)</span>
+      <div class="legend"><span><span class="lg lvl"></span>shade = level (velocity): darker = quieter</span>
         <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
         <span><span class="lg heard"><span></span></span>heard, but under the threshold: not written</span>
         <span>▲ the suggested threshold (knee)</span><span>a muted lane isn't saved; solo is for the preview only</span></div></div></div>`;
@@ -470,7 +486,7 @@ function wire() {
   $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
   const sndSeg = v => { G.snd = v; setSeg("snd", G.snd, sndSeg); };
   const startSeg = v => { G.start = v; setSeg("start", G.start, startSeg); restart(); };
-  setSeg("snd", G.snd, sndSeg); setSeg("start", G.start, startSeg);
+  setSeg("snd", G.snd, sndSeg); setSeg("start", G.start, startSeg); wireSquares();
   $("saveone").onclick = saveOne;
   wireDrag(i);
   if ($("sharebtn")) $("sharebtn").onclick = () => setSharePop(!G.shareOpen);
@@ -698,7 +714,7 @@ function sharedMid() {
   return p;
 }
 function sharedCells(sh, s, notes) {
-  const d = sh.d, l = SLOTS.indexOf(s), n = d.steps, tickMs = 60000 / d.bpm / 480, col = css(s);
+  const d = sh.d, l = SLOTS.indexOf(s), n = d.steps, tickMs = 60000 / d.bpm / 480, col = sq(s);
   const vel = new Array(n).fill(0), off = new Array(n).fill(0), dmin = new Array(n).fill(-1);
   for (const [k, slot, v, o] of notes) if (slot === l) { vel[k] = v; off[k] = o; }
   if (faders(d)) for (const [k, slot, dm] of d.cands) if (slot === l) dmin[k] = dm;
@@ -708,14 +724,14 @@ function sharedCells(sh, s, notes) {
     const mark = moved && dmin[k] >= 0 && (v > 0) !== was ? (v ? " add" : " gone") : "";
     const from = dmin[k] >= 0 ? ` · written from Density ${dmin[k]} %${mark === " add" ? " (added)" : mark ? " (in the link)" : ""}` : "";
     const tip = `${NAME[s]} step ${k + 1}: ${v ? `velocity ${v}${o ? `, ${ms > 0 ? "+" : ""}${ms.toFixed(0)} ms` : ""}` : "—"}${from}`;
-    const fill = v ? `<div class="f" style="background:${col};opacity:${(0.3 + 0.7 * v / 127).toFixed(2)}"></div>` : "";
+    const fill = v ? `<div class="f" style="background:${col};opacity:${lvl(v / 127)}"></div>` : "";
     const tick = v && o ? `<div class="mt" style="left:${Math.max(0, Math.min(100, 50 + 100 * o / 120)).toFixed(1)}%"></div>` : "";
     return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${v ? "on" : ""}${mark}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
   }).join("");
 }
 const liveCount = (sh, notes) => notes.filter(x => !(sh.muted >> x[1] & 1)).length;
 const noteWord = n => `${n} note${n === 1 ? "" : "s"}`;
-const thumbAt = (v, max) => `calc(${(v / max * 100).toFixed(2)}% - ${(v / max * 16 - 8).toFixed(1)}px)`;
+
 function dynSay(v) { return v === 0 ? "every hit at its lane's middle velocity" : v === 100 ? "velocities as heard" : v < 100 ? "accents softened" : "accents stronger"; }
 function sharedSay(sh, notes) {
   const d = sh.d, n = notes.length;
@@ -771,19 +787,19 @@ function renderShared() {
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: the MIDI you see, with this kit and tracks">${ICON.grip}Drag MIDI</div>
     <button class="btn" id="saveone" title="download this pattern's .mid">${ICON.down}Download .mid</button>
     <button class="mini" id="sharedclose" title="close it (the link comes off the address bar)">Close</button></div>`;
-  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${G.playing ? ICON.stop : ICON.play}</button>
+  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${playLabel(G.playing)}</button>
     <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
     <div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="kit">Kit</button><button data-v="clicks">Clicks</button></div></div>
-    <span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}</span></div>`;
+    ${SQUARES("sq")}<span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}</span></div>`;
   html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
-    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div style="width:var(--cell);flex:none">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
+    Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="stn">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
     `</div></td><td class="note">note</td><td></td></tr>`;
   [...SLOTS].reverse().forEach(s => {
     const l = SLOTS.indexOf(s);
     if (s === "perc") html += `<tr class="sep"><td colspan="4"><div class="rule"></div></td></tr>`;
     if (l >= 5 && !has[s]) return;
-    const m = !!(sh.muted >> l & 1), col = css(s);
-    html += `<tr data-lane="${s}" class="${m ? "muted" : ""}"><td class="lname"><div class="nm"><span class="sw" style="background:${col}"></span><span>${NAME[s]}</span></div></td>
+    const m = !!(sh.muted >> l & 1);
+    html += `<tr data-lane="${s}" class="${m ? "muted" : ""}"><td class="lname"><div class="nm"><span class="ln">${NAME[s]}</span><span class="sn" aria-hidden="true">${SHORT[s]}</span></div></td>
       <td class="cellsc"><div class="cells">${sharedCells(sh, s, notes)}</div></td><td class="note">${kit[s]} ${noteName(kit[s])}</td>
       <td class="ms"><button class="${m ? "on" : ""}" data-sm="${l}" aria-label="Mute ${NAME[s]}" aria-pressed="${m}" title="mute (a muted lane isn't in the .mid)">M</button></td></tr>`;
   });
@@ -796,7 +812,7 @@ function renderShared() {
   $("play").onclick = togglePlay;
   $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
   const sndSeg = v => { G.snd = v; setSeg("snd", G.snd, sndSeg); };
-  setSeg("snd", G.snd, sndSeg);
+  setSeg("snd", G.snd, sndSeg); wireSquares();
   document.querySelectorAll("[data-sm]").forEach(el => el.onclick = () => { sh.muted ^= 1 << +el.dataset.sm; renderShared(); const b = document.querySelector(`[data-sm="${el.dataset.sm}"]`); if (b) b.focus(); });
   if (v2) {
     $("shdens").oninput = e => { sh.density = +e.target.value; patchShared(); };
@@ -871,7 +887,7 @@ function stop() {
   clearInterval(timer); timer = null;
   for (const t of PH) clearTimeout(t); PH.clear();
   if (src) { try { src.stop(); } catch (e) { } src = null; }
-  document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
+  document.querySelectorAll(".c.now").forEach(c => c.classList.remove("now"));
 }
 function audioReady() {
   ctx = ctx || new AudioContext();
@@ -880,8 +896,8 @@ function audioReady() {
 }
 function lightStep(k, at) {
   const t = setTimeout(() => { PH.delete(t); if (!G.playing) return;
-    document.querySelectorAll(".c.play").forEach(c => c.classList.remove("play"));
-    document.querySelectorAll(`.c[data-k="${k}"]`).forEach(c => c.classList.add("play")); }, Math.max(0, (at - ctx.currentTime) * 1000));
+    document.querySelectorAll(".c.now").forEach(c => c.classList.remove("now"));
+    document.querySelectorAll(`.c[data-k="${k}"]`).forEach(c => c.classList.add("now")); }, Math.max(0, (at - ctx.currentTime) * 1000));
   PH.add(t);
 }
 async function start() {
@@ -914,7 +930,7 @@ async function start() {
     }
   }, 25);
 }
-function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = G.playing ? ICON.stop : ICON.play; b.setAttribute("aria-label", `${G.playing ? "Stop" : "Play"} (Space)`); }
+function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = playLabel(G.playing); b.setAttribute("aria-label", `${G.playing ? "Stop" : "Play"} (Space)`); }
 function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); setPlayButton(); }
 function restart() { if (G.playing) { stop(); start(); } }
 document.addEventListener("keydown", ev => {
@@ -1123,6 +1139,7 @@ async function init() {
     import("./listen.js").then(m => m.mountListen({
       backend, esc, kit: () => G.kit, layout: () => G.layout,
       stopPage: () => { if (G.playing) togglePlay(); },
+      squares: SQUARES, wireSquares,
       addKept: async f => { await addFiles([f]); const i = DATA.length - 1; if (DATA[i] && DATA[i].lanes) { G.sel = i; renderAll(); } },
     })).catch(e => console.warn("Listen unavailable:", e));
     if (location.hash.startsWith("#s=")) openShared(location.hash);
