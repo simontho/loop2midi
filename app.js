@@ -43,14 +43,14 @@ function newState(a) {
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
                 set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
 G.more = store.get("l2m.more") === "1";
-G.squares = store.get("l2m.squares") === "color" ? "color" : "grey";
+G.squares = store.get("l2m.squares") === "grey" ? "grey" : "color";
 document.body.classList.toggle("sq-color", G.squares === "color");
 const SQUARES = id => `<div class="tgrp"><span id="${id}l">Squares</span><div class="seg" id="${id}" data-sq role="group" aria-labelledby="${id}l"><button data-v="grey">Grey</button><button data-v="color">Color</button></div></div>`;
 function markSquares() {
   document.querySelectorAll(".seg[data-sq] button").forEach(b => { const on = b.dataset.v === G.squares; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
 }
 function setSquares(v) {
-  G.squares = v === "color" ? "color" : "grey"; store.set("l2m.squares", G.squares);
+  G.squares = v === "grey" ? "grey" : "color"; store.set("l2m.squares", G.squares);
   document.body.classList.toggle("sq-color", G.squares === "color");
   markSquares();
 }
@@ -393,7 +393,7 @@ function renderMain() {
         ${cutRow(a)}</div>
       <div class="legend"><span><span class="lg lvl"></span>shade = level (velocity): darker = quieter</span>
         <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
-        <span><span class="lg heard"><span></span></span>heard, but under the threshold: not written</span>
+        <span><span class="lg heard"></span>heard, but under the threshold: not written</span>
         <span>▲ the suggested threshold (knee)</span><span>a muted lane isn't saved; solo is for the preview only</span></div></div></div>`;
   main.innerHTML = html;
   wire();
