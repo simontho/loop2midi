@@ -3,7 +3,7 @@ export const VERSION = 2;
 export const STEP = 120;
 export const MAX_STEPS = 64;
 export const N_LANES = 8;
-export const N_KITS = 4;
+export const N_KITS = 8;
 export const TITLE_MAX = 40;
 export const ROW_MAX = 255;
 export const DENSITY_MAX = 100, DYN_MAX = 150, LEVEL_MAX = 93;
