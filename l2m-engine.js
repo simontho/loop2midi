@@ -28,9 +28,9 @@ export async function createEngine(factory, opts = {}) {
 
   return {
     kits: () => json(M._l2m_kits()),
-    analyse(bytes, name, pins) {
+    analyse(bytes, name, pins, maxSeconds = MAX_SECONDS) {
       const info = decode(bytes, name);
-      if (info.seconds > MAX_SECONDS) return { info, text: null };
+      if (info.seconds > maxSeconds) return { info, text: null };
       const text = analyseDecoded(name, pins);
       if (text.startsWith('{"error"')) throw new Error(JSON.parse(text).error);
       return { info, text };
@@ -63,6 +63,14 @@ export async function createEngine(factory, opts = {}) {
       try {
         M.HEAPF32.set(x, p >> 2);
         return json(M._l2m_excerpt(p, x.length, sr));
+      } finally { M._free(p); }
+    },
+    excerptLocked(pcm, sr, { bpm, bars, start, rotate }) {
+      const x = pcm instanceof Float32Array ? pcm : Float32Array.from(pcm);
+      const p = M._malloc(4 * x.length || 4);
+      try {
+        M.HEAPF32.set(x, p >> 2);
+        return json(M._l2m_excerpt_locked(p, x.length, sr, bpm, bars, start, rotate));
       } finally { M._free(p); }
     },
     notesMid({ notes, steps, usq, layout }, repeat = 1) {

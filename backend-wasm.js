@@ -244,11 +244,12 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
   const kitNames = Object.keys(kits);
   const loops = new Map();
   const mids = new Map();
+  const longOk = new Set();
   let nextOutput = null;
 
   async function runAnalysis(id, outBars) {
     const lp = loops.get(id), r = sheet.get(lp.name, lp.size);
-    const { info, text } = await pool.run("analyse", lp.bytes, lp.name, pinsOf(r, outBars));
+    const { info, text } = await pool.run("analyse", lp.bytes, lp.name, pinsOf(r, outBars), ...(longOk.has(`${lp.name}\t${lp.size}`) ? [Infinity] : []));
     if (text === null) return { id, file: lp.name, song: true, seconds: pyRound(info.seconds, 2), skipped: SONG_MSG(info.seconds) };
     const a = analyseLoop(text, r);
     return Object.assign(a, { id, size: lp.size, relpath: lp.relpath ?? null });
@@ -411,7 +412,7 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     const h = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes)).slice(0, 8);
     return [...h].map(b => b.toString(16).padStart(2, "0")).join("") === m.hash;
   }
-  const adoptRow = (name, size, row) => sheet.put(name, size, Object.fromEntries(COLS.slice(2).map((c, k) => [c, row[k] ?? "auto"])));
+  const adoptRow = (name, size, row, opts = {}) => (opts.long && longOk.add(`${name}\t${size}`), sheet.put(name, size, Object.fromEntries(COLS.slice(2).map((c, k) => [c, row[k] ?? "auto"]))));
   const notesMid = args => pool.run("notesMid", args);
 
   return {

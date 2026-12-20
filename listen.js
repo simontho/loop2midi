@@ -1,7 +1,8 @@
 import { COLS, pyStr } from "./backend-wasm.js";
 import { LANES } from "./l2m-engine.js";
 
-export const HOLD_S = 60;
+export const HOLD_S = 96;
+export const LOCK_BARS = 32;
 export const READ_BARS = 8;
 export const DENSITY = 72;
 export const TRIM_MAX = 50;
@@ -64,6 +65,27 @@ export function keepName(date, bpm) {
 }
 export const firstSpan = bars => bars * 240 / SLOW_BPM + 60 / SLOW_BPM * 2 + EDGE_S + TAIL_S + 0.2;
 export const spanAt = (bars, bpm) => (bars * 4 + 2) * 60 / bpm + EDGE_S + TAIL_S + 0.15;
+const PRE_SIX = 0.5, LOCK_MARGIN_S = 0.05;
+const preOf = (bpm, sr) => Math.round(PRE_SIX * 60 / bpm / 4 * sr);
+export function lockOf(abs, a, rotate, sr) {
+  const bpm = a.tempo.value, bars = a.bars.value, line = abs + Math.round(a.offset_ms.value / 1000 * sr);
+  return { line, bpm, rotate, bars, lastEnd: line + bars * 240 / bpm * sr };
+}
+export function lockPlan(lock, total, held, sr, cap = LOCK_BARS) {
+  const { line, bpm } = lock, q = 15 / bpm * sr, bar = 240 / bpm * sr, P = 2 * bar, pre = preOf(bpm, sr);
+  const m = Math.floor((total - TAIL_S * sr - q - line) / P), end = line + m * P;
+  if (end < lock.lastEnd + P - 1) return null;
+  const room = Math.floor((end - (total - held + pre + q + LOCK_MARGIN_S * sr)) / bar);
+  const grown = lock.bars + 2 * Math.round((end - lock.lastEnd) / P);
+  const bars = Math.min(cap, room - (room % 2), grown);
+  if (bars < Math.max(2, lock.bars)) return null;
+  const sl = Math.round(end - bars * bar), a0 = sl - pre - Math.round(q) - Math.round(LOCK_MARGIN_S * sr);
+  return { a0, len: total - a0, start: sl - pre - a0, bars, end };
+}
+export function lockAfter(lock, plan, lr, sr) {
+  const line = plan.a0 + lr.cut.value.start_sample + preOf(lock.bpm, sr);
+  return { ...lock, line, bars: plan.bars, lastEnd: line + plan.bars * 240 / lock.bpm * sr };
+}
 export const shiftText = sh => {
   const n = ((sh + CYCLE / 2) % CYCLE + CYCLE) % CYCLE - CYCLE / 2;
   if (!n) return "as read";
@@ -74,7 +96,7 @@ export const shiftText = sh => {
 export function mountListen(app) {
   const $ = id => document.getElementById(id), esc = app.esc;
   const L = { ctx: null, node: null, src: null, stream: null, media: null, ring: null, wpos: 0, filled: 0, sr: 48000, peak: 0,
-              kind: "", busy: false, R: null, playing: false, hear: "both", solo: null, open: false, names: new Set() };
+              kind: "", busy: false, R: null, playing: false, hear: "both", solo: null, open: false, names: new Set(), total: 0, lock: null, resumeAt: 0, playAt: 0 };
   let worker = null, seq = 0;
   const waiting = new Map();
   const run = (op, ...args) => {
@@ -126,14 +148,14 @@ export function mountListen(app) {
     try {
       L.ctx = new AudioContext();
       L.sr = L.ctx.sampleRate;
-      L.ring = new Float32Array(HOLD_S * L.sr); L.wpos = 0; L.filled = 0; L.peak = 0;
+      L.ring = new Float32Array(HOLD_S * L.sr); L.wpos = 0; L.filled = 0; L.peak = 0; L.total = 0; L.lock = null; L.resumeAt = 0;
       await L.ctx.audioWorklet.addModule(new URL("./listen-worklet.js", import.meta.url));
       L.node = new AudioWorkletNode(L.ctx, "l2m-listen-tap", { numberOfInputs: 1, numberOfOutputs: 0 });
       L.node.port.onmessage = ev => {
         const c = ev.data, ring = L.ring; if (!ring) return;
         let p = 0;
         for (let i = 0; i < c.length; i++) { ring[L.wpos] = c[i]; L.wpos = (L.wpos + 1) % ring.length; const v = Math.abs(c[i]); if (v > p) p = v; }
-        L.peak = Math.max(L.peak, p); L.filled = Math.min(ring.length, L.filled + c.length);
+        L.peak = Math.max(L.peak, p); L.filled = Math.min(ring.length, L.filled + c.length); L.total += c.length;
       };
       L.src = await make(L.ctx);
       L.src.connect(L.node);
@@ -159,6 +181,7 @@ export function mountListen(app) {
     L.ctx = L.node = L.src = L.stream = null;
     if (c) try { await c.close(); } catch (e) { }
     setCapturing(false);
+    lockText();
   }
   function setCapturing(on) {
     $("lstop").disabled = !on;
@@ -222,11 +245,29 @@ export function mountListen(app) {
     $("lmeter").style.width = lv + "%"; $("lmeter").parentElement.setAttribute("aria-valuenow", String(lv)); L.peak *= 0.6;
     $("lheld").textContent = `${L.kind === "tab" ? "tab" : L.kind === "test" ? "test clip" : "input"} · held ${Math.floor(held())} s`;
     readable();
+    if (L.lock && L.R && L.open && !L.playing && !L.busy) {
+      const plan = lockPlan(L.lock, L.total, Math.min(L.filled, L.total - L.resumeAt), L.sr);
+      if (plan) update(plan);
+    }
   }, 100);
 
+  function wentQuiet(a, b) {
+    a = Math.max(a, L.total - L.filled);
+    const blk = Math.round(L.sr / 4);
+    for (let t = a; t + blk <= b; t += blk) {
+      const x = samplesFrom(t, blk);
+      let pk = 0; for (let i = 0; i < blk; i++) pk = Math.max(pk, Math.abs(x[i]));
+      if (pk < 1e-4) return true;
+    }
+    return false;
+  }
   function lastSeconds(s) {
-    const n = Math.min(L.filled, Math.round(s * L.sr)), out = new Float32Array(n), ring = L.ring;
-    for (let i = 0; i < n; i++) out[i] = ring[(L.wpos - n + i + ring.length) % ring.length];
+    const n = Math.min(L.filled, Math.round(s * L.sr));
+    return samplesFrom(L.total - n, n);
+  }
+  function samplesFrom(a0, n) {
+    const out = new Float32Array(n), ring = L.ring, back = L.total - a0;
+    for (let i = 0; i < n; i++) out[i] = ring[(L.wpos - back + i + 2 * ring.length) % ring.length];
     return out;
   }
   async function read(spanS, bars) {
@@ -234,21 +275,23 @@ export function mountListen(app) {
     L.busy = true; readable(); $("lbusy").textContent = "reading…"; msg("");
     try {
       const sr = L.sr;
-      let x = lastSeconds(spanS);
+      let x = lastSeconds(spanS), x0 = L.total - x.length;
       let peak = 0; for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
       if (peak < 1e-4) throw new Error(L.kind === "tab" ? "Only silence came in: is the tab playing, and was “Share tab audio” ticked? Some players send silence." : "Only silence came in: is the source playing?");
       let r = await run("excerpt", x, sr);
       if (bars && r.status === "ok" && r.cut.value.bars > bars) {
         const y = x.subarray(Math.max(0, x.length - Math.ceil(spanAt(bars, r.tempo.value) * sr)));
         const r2 = await run("excerpt", y, sr);
-        if (r2.status === "ok") { x = y; r = r2; }
+        if (r2.status === "ok") { x0 += x.length - y.length; x = y; r = r2; }
       }
       if (r.status !== "ok") throw new Error("Not enough to read yet: let it play a few more seconds.");
       const c = r.cut.value, pcm = seg(x, c.start_sample, c.samples);
       if (L.playing) togglePlay();
-      L.R = { pcm, sr, row: r.row, ex: r, k: 0, shift: 0, coreRot: r.analysis.phase.value, base: r.analysis, a: r.analysis, wav: null, buf: null,
+      L.R = { pcm, sr, row: r.row, a0: r.analysis, rot0: r.analysis.phase.value, shift0: 0, k: 0, k0: 0, shift: 0,
+              coreRot: r.analysis.phase.value, a: r.analysis, wav: null, buf: null, abs: x0 + c.start_sample, updates: 0,
               when: new Date(), density: L.R ? L.R.density : DENSITY, kick: 0, snare: 0 };
       L.solo = null;
+      relock();
       renderCard();
     } catch (e) { msg(e.message, true); }
     finally { L.busy = false; readable(); $("lbusy").textContent = ""; }
@@ -257,19 +300,53 @@ export function mountListen(app) {
   panel.querySelectorAll("[data-ls]").forEach(b => b.onclick = () => read(+b.dataset.ls, 0));
 
   const wavOf = R => R.wav || (R.wav = wavF32(R.pcm, R.sr));
-  const analyseCut = async (R, pins) => { const { text } = await run("analyse", wavOf(R), "listen.wav", pins); return JSON.parse(text); };
+  const analyseCut = async (R, pins) => { const { text } = await run("analyse", wavOf(R), "listen.wav", pins, Infinity); return JSON.parse(text); };
   async function reread(R, k, shift) {
     if (L.busy) return;
     L.busy = true; readable(); $("lbusy").textContent = "reading…";
     try {
-      let base = R.base, coreRot = R.coreRot;
-      if (k !== R.k) { base = k === 0 ? R.ex.analysis : await analyseCut(R, pinsAt(R.row, k)); coreRot = base.phase.value; }
-      const a = shift ? await analyseCut(R, pinsAt(R.row, k, rotOf(coreRot, shift))) : base;
-      Object.assign(R, { k, shift, coreRot, base, a });
+      let coreRot = R.coreRot, a = null;
+      if (k !== R.k) {
+        if (k === 0) coreRot = rotOf(R.rot0, -R.shift0);
+        else { const base = await analyseCut(R, pinsAt(R.row, k)); coreRot = base.phase.value; if (!shift) a = base; }
+      }
+      if (!a) a = k === 0 && shift === R.shift0 ? R.a0 : await analyseCut(R, pinsAt(R.row, k, rotOf(coreRot, shift)));
+      Object.assign(R, { k, shift, coreRot, a });
+      relock();
       const was = L.playing; if (was) togglePlay();
       paint(true); if (was) togglePlay();
     } catch (e) { msg(e.message, true); }
     finally { L.busy = false; readable(); $("lbusy").textContent = ""; }
+  }
+  function relock() {
+    const R = L.R;
+    L.lock = R && L.ctx && R.abs !== null ? lockOf(R.abs, R.a, rotOf(R.coreRot, R.shift), R.sr) : null;
+    lockText();
+  }
+  async function update(plan) {
+    const R = L.R, lock = L.lock;
+    L.busy = true; readable();
+    try {
+      const x = samplesFrom(plan.a0, plan.len);
+      const lr = await run("excerptLocked", x, R.sr, { bpm: lock.bpm, bars: plan.bars, start: plan.start, rotate: lock.rotate });
+      if (L.R !== R || L.lock !== lock) return;
+      if (lr.status !== "ok") { L.lock = { ...lock, lastEnd: plan.end }; return; }
+      const c = lr.cut.value, shift = R.shift;
+      L.R = { ...R, pcm: seg(x, c.start_sample, c.samples), row: lr.row, a0: lr.analysis, rot0: lock.rotate, shift0: shift,
+              k: 0, k0: R.k0 + R.k, coreRot: rotOf(lock.rotate, -shift), a: lr.analysis, wav: null, buf: null,
+              abs: plan.a0 + c.start_sample, updates: R.updates + 1 };
+      L.lock = lockAfter(lock, plan, lr, R.sr);
+      paint(true);
+    } catch (e) { L.lock = null; msg(e.message, true); }
+    finally { L.busy = false; readable(); lockText(); }
+  }
+  function lockText() {
+    const el = $("llock"); if (!el) return;
+    const R = L.R;
+    el.textContent = !R ? "" : !L.lock ? (R.updates ? "grid was locked · stopped listening" : "")
+      : L.playing ? "grid locked · updates paused while playing"
+      : R.a.bars.value >= LOCK_BARS ? `grid locked · the newest ${LOCK_BARS} bars, every 2 bars`
+      : `grid locked · grows to ${LOCK_BARS} bars as it listens`;
   }
 
   const fader = (id, label, min, max, v) => `<label class="lfad"><span class="lk"><span>${label}</span> <b id="${id}v"></b></span>
@@ -289,6 +366,7 @@ export function mountListen(app) {
         <div class="lfact"><span class="lk">Bar 1</span><span class="lval" id="lbar1"></span>
           <span class="act"><button class="mini" data-sh="-2" aria-label="Bar 1 half a beat earlier">◀ ½ beat</button><button class="mini" data-sh="2" aria-label="Bar 1 half a beat later">½ beat ▶</button></span></div>
         <div class="lfact"><span class="lk">Read</span><span class="lval" id="lbars"></span><span class="notes" id="lnotes"></span></div>
+        <div class="lfact llockf"><span class="notes" id="llock" role="status" aria-live="off"></span></div>
       </div>
       <div class="lfads">${fader("ldens", "Density", 0, 100, R.density)}${fader("lkick", "Kick", -TRIM_MAX, TRIM_MAX, R.kick)}${fader("lsnare", "Snare", -TRIM_MAX, TRIM_MAX, R.snare)}</div>
       <div class="lgridw"><table class="lgrid" id="lgrid"></table></div>
@@ -310,6 +388,7 @@ export function mountListen(app) {
     $("lmid").onclick = downloadMid;
     paint(true);
     setPlayIcon();
+    lockText();
   }
   const signed = v => v > 0 ? `+${v}` : v < 0 ? `−${-v}` : "0";
   function paint(full) {
@@ -324,7 +403,8 @@ export function mountListen(app) {
       $("lhalf").title = lim.half ? `read it at ${bpmText(bpm / 2)} bpm` : "can't halve this read";
       $("ldbl").title = lim.double ? `read it at ${bpmText(bpm * 2)} bpm` : "can't double this read";
       $("lbar1").textContent = shiftText(R.shift);
-      $("lbars").textContent = `${bars} bar${bars === 1 ? "" : "s"}${R.k ? ` (${R.k < 0 ? "÷" : "×"}${2 ** Math.abs(R.k)})` : ""}`;
+      const kk = R.k0 + R.k;
+      $("lbars").textContent = `${bars} bar${bars === 1 ? "" : "s"}${kk ? ` (${kk < 0 ? "÷" : "×"}${2 ** Math.abs(kk)})` : ""}`;
       const n = levels.kick.length;
       const gap = k => k % 16 === 0 && k ? '<td class="lsp" aria-hidden="true"></td>' : "";
       $("lgrid").innerHTML = `<thead><tr><th></th>${Array.from({ length: n }, (_, k) => `${gap(k)}<td class="num">${k % 4 === 0 ? k / 4 % 4 + 1 : ""}</td>`).join("")}</tr></thead><tbody>` +
@@ -395,8 +475,10 @@ export function mountListen(app) {
   function togglePlay() {
     if (!L.R) return;
     L.playing = !L.playing;
-    if (L.playing) { if (L.media) L.media.pause(); startPlay(); } else stopPlay();
+    if (L.playing) { if (L.media) L.media.pause(); L.playAt = L.total; startPlay(); }
+    else { stopPlay(); if (L.ring && wentQuiet(L.playAt, L.total)) L.resumeAt = L.total; }
     setPlayIcon();
+    lockText();
   }
   document.addEventListener("keydown", ev => {
     if (!L.open || ev.key !== " " || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey || !L.R) return;
@@ -425,11 +507,11 @@ export function mountListen(app) {
       let name = keepName(R.when, R.a.tempo.value);
       for (let j = 2; L.names.has(name); j++) name = keepName(R.when, R.a.tempo.value).replace(/\.wav$/, ` ${j}.wav`);
       L.names.add(name);
-      await be.adoptRow(name, bytes.length, keepRow(pinsAt(R.row, R.k), rotOf(R.coreRot, R.shift), R));
+      await be.adoptRow(name, bytes.length, keepRow(pinsAt(R.row, R.k), rotOf(R.coreRot, R.shift), R), { long: true });
       setOpen(false);
       await app.addKept(new File([bytes], name, { type: "audio/wav" }));
     } catch (e) { msg(e.message, true); }
   }
 
-  window.L2M_LISTEN = { L, read: (s, b) => read(s, b), cardMid, keep, togglePlay, open: () => setOpen(true) };
+  window.L2M_LISTEN = { L, read: (s, b) => read(s, b), cardMid, keep, togglePlay, open: () => setOpen(true), lockPlan: () => L.lock && lockPlan(L.lock, L.total, Math.min(L.filled, L.total - L.resumeAt), L.sr) };
 }

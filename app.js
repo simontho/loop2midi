@@ -403,7 +403,7 @@ function renderMain() {
 function patchRows(i) {
   if (i !== G.sel || !$("count")) return;
   const st = S[i], { L, H } = hitsOf(i);
-  document.querySelectorAll("tr[data-lane]").forEach(tr => {
+  $("main").querySelectorAll("tr[data-lane]").forEach(tr => {
     const s = tr.dataset.lane;
     tr.querySelector(".cells").innerHTML = laneCells(i, s, L, H);
     tr.querySelector(".tmw").innerHTML = laneSub(i, s, L, H);
@@ -759,7 +759,7 @@ const sharedState = sh => { const [t, tip] = STATE_SHARED[asSent(sh)]; return `<
 function patchShared() {
   const sh = G.shared; if (!sh || !sh.d.ok || !$("count")) return;
   const notes = sharedNotes(sh), say = sharedSay(sh, notes), d = sh.d;
-  document.querySelectorAll("tr[data-lane]").forEach(tr => { tr.querySelector(".cells").innerHTML = sharedCells(sh, tr.dataset.lane, notes); });
+  $("main").querySelectorAll("tr[data-lane]").forEach(tr => { tr.querySelector(".cells").innerHTML = sharedCells(sh, tr.dataset.lane, notes); });
   $("count").textContent = `${G.kit} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}`;
   $("shcount").textContent = noteWord(notes.length);
   const stEl = $("shstate"), [t, tip] = STATE_SHARED[asSent(sh)];
