@@ -37,6 +37,7 @@ function newState(a) {
            trim: Object.fromEntries(SLOTS.map(s => [s, (ui.trims || {})[s] || 0])),
            roles: Object.assign({ snare: "snare", ohat: "ohat", perc: "perc" }, ui.roles || {}),
            exp: !!ui.exp, feel: ui.feel != null ? ui.feel : 0, dyn: ui.dyn != null ? ui.dyn : 100,
+           spread: +ui.spread || 0, seed: Math.trunc(+ui.seed || 0), moves: decMoves(ui.moves || ""),
            mute: {}, solo: {}, saved: null, savedSig: null, buffer: null };
 }
 
@@ -111,6 +112,46 @@ function plainError(raw) {
 }
 function fail(e, what = "") { const raw = (e && e.message) || String(e); toast(esc((what ? what + ": " : "") + plainError(raw)), "bad", raw); }
 
+const PARENTS = ["snare", "ohat", "perc"], SPLITS = ["clap", "cymbal", "lowperc"];
+function fmix32(h) { h ^= h >>> 16; h = Math.imul(h, 0x85EBCA6B); h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35); h ^= h >>> 16; return h >>> 0; }
+const spreadSteps = sp => Math.max(0, Math.min(10, Math.floor((+sp || 0) / 10 + 0.5)));
+const spreadPicks = (sp10, seed, pair, step) => sp10 > 0 && (fmix32(Math.imul(seed, 0x9E3779B1) ^ Math.imul(pair, 0x85EBCA77) ^ Math.imul(step, 0xC2B2AE3D)) & 0xFFFF) < sp10 * 6554;
+function decMoves(text) {
+  const out = {};
+  for (const part of String(text || "").split(",")) {
+    const m = /^([a-z]+):([0-9]{1,3})>([a-z]+)$/.exec(part.replace(/^ +| +$/g, ""));
+    if (!m) continue;
+    const lane = m[1], step = +m[2], to = m[3];
+    if (SLOTS.indexOf(lane) >= 0 && SLOTS.indexOf(lane) < 5 && step >= 1 && step <= 64 && (SPLITS.includes(to) || to === lane)) out[`${lane}:${step - 1}`] = to;
+  }
+  return out;
+}
+const encMoves = mv => Object.keys(mv).map(key => { const [lane, k] = key.split(":"); return [SLOTS.indexOf(lane), +k, lane, mv[key]]; })
+  .sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(([, k, lane, to]) => `${lane}:${k + 1}>${to}`).join(",");
+function spreadMoves(out, n, roles, spread, seed, moves) {
+  const sp = spreadSteps(spread);
+  for (const s of SLOTS) out[s] = { ...out[s], rel: [...out[s].rel], timing_ms: [...out[s].timing_ms], org: [], hand: [] };
+  if (sp <= 0 && !Object.keys(moves).length) return;
+  const held = {};
+  SPLITS.forEach((to, r) => { held[to] = out[to].rel.map(v => roles[PARENTS[r]] !== PARENTS[r] || v > 0); });
+  const move = (x, y, k, hand) => {
+    out[y].rel[k] = out[x].rel[k]; out[y].timing_ms[k] = out[x].timing_ms[k]; out[x].rel[k] = 0; out[x].timing_ms[k] = 0;
+    held[y][k] = true; out[y].org[k] = x; if (hand) out[y].hand[k] = true;
+  };
+  for (let k = 0; k < n; k++) {
+    const done = new Set();
+    for (const lane of SLOTS.slice(0, 5)) {
+      const to = moves[`${lane}:${k}`];
+      if (SPLITS.includes(to) && out[lane].rel[k] > 0 && !held[to][k]) { move(lane, to, k, true); done.add(lane); }
+    }
+    PARENTS.forEach((lane, r) => {
+      const to = SPLITS[r];
+      if (done.has(lane) || !spreadPicks(sp, seed, r, k) || held[to][k] || !(out[lane].rel[k] > 0)) return;
+      if (moves[`${lane}:${k}`] === lane) out[lane].hand[k] = true;
+      else move(lane, to, k, false);
+    });
+  }
+}
 function slots(i) {
   const a = DATA[i], st = S[i], src = st.exp ? a.lanes_split : a.lanes, n = src.kick.rel.length;
   const out = {};
@@ -124,6 +165,7 @@ function slots(i) {
       out[lane] = { rel: Array(n).fill(0), timing_ms: Array(n).fill(0), knee: 0, moved: to };
     }
   }
+  spreadMoves(out, n, st.roles, st.spread, st.seed, st.moves);
   return out;
 }
 const thrOf = (i, s) => Math.min(1, Math.max(0.02, 1 - S[i].density / 100 + S[i].trim[s]));
@@ -277,32 +319,38 @@ function swingCard(a) {
               { field: "swing", noWhy: true, below: why, act: offer ? `<button class="mini accent" data-swing="${read}" title="write the off-beats ${read} % late (pins it)">Use ${read} %</button>` : "" });
 }
 
-function laneShown(i, s, L) {
-  const li = SLOTS.indexOf(s);
-  return li < 5 || !!L[s].from || S[i].exp || (s === "lowperc" && DATA[i].separated);
-}
+function laneShown() { return true; }
 function laneSub(i, s, L, H) {
   const a = DATA[i], st = S[i], lane = L[s], li = SLOTS.indexOf(s);
   if (lane.moved) return `<div class="from">→ played as ${NAME[lane.moved]}</div>`;
   let pre = "";
   if (lane.from) pre = `from the ${NAME[lane.from]} lane`;
   else if (s === "lowperc" && a.separated) pre = "drumsep's toms stem";
-  else if (li >= 5) pre = st.exp ? "per-hit split" : "";
-  let tm = "";
-  if (li < 5 || ((lane.from || st.exp) && H[s].some(Boolean))) {
-    const r = readout(lane.timing_ms, lane.rel, H[s], sixMs(a));
-    tm = r ? `<span title="${esc(readoutTip(r))}">${fmtPush(r.push)} · ±${r.tight.toFixed(0)}</span>` : `<span title="fewer than 2 hits written: too few to time">—</span>`;
+  else if (li >= 5 && st.exp) pre = "per-hit split";
+  let came = "";
+  if (li >= 5) {
+    const sp = lane.org.filter((o, k) => o && !lane.hand[k]).length, hd = lane.org.filter((o, k) => o && lane.hand[k]).length;
+    came = [sp ? `${sp} hit${sp === 1 ? "" : "s"} moved here by Spread` : "", hd ? `${hd} by hand` : ""].filter(Boolean).join(", ");
+    if (came) came += ". ";
   }
+  let tm = "";
+  if (li < 5 || H[s].some(Boolean)) {
+    const r = readout(lane.timing_ms, lane.rel, H[s], sixMs(a));
+    tm = r ? `<span title="${esc(came + readoutTip(r))}">${fmtPush(r.push)} · ±${r.tight.toFixed(0)}</span>` : `<span title="${esc(came)}fewer than 2 hits written: too few to time">—</span>`;
+  } else if (li >= 5 && !lane.rel.some(v => v > 0)) tm = `<span title="drag a note up from Snare, Open Hat, Perc (any of lanes 1–5) to an empty cell here, or raise Spread">empty</span>`;
   return `<div class="tm">${pre ? esc(pre) + (tm ? " · " : "") : ""}${tm}</div>`;
 }
+const origin = (L, s, k) => L[s].rel[k] > 0 ? (SLOTS.indexOf(s) < 5 ? s : L[s].org[k] || null) : null;
 function laneCells(i, s, L, H) {
   const a = DATA[i], st = S[i], lane = L[s], col = sq(s);
   return lane.rel.map((v, k) => {
+    const o = origin(L, s, k), mv = o ? ` mv${lane.hand[k] ? " hand" : ""}" tabindex="-1" role="button" aria-roledescription="movable note` : "";
     const on = H[s][k] > 0, tm = lane.timing_ms[k];
-    const tip = `${NAME[s]} step ${k + 1}: ${v > 0 ? Math.round(v * 100) + " %" + (tm ? `, ${tm > 0 ? "+" : ""}${tm} ms` : "") + (on ? "" : " (heard, not written: right of the lane density thumb)") : "—"}`;
+    const from = o && o !== s ? ` (from ${NAME[o]}${lane.hand[k] ? ", by hand" : ", by Spread"})` : lane.hand[k] ? " (held here by hand)" : "";
+    const tip = `${NAME[s]} step ${k + 1}: ${v > 0 ? Math.round(v * 100) + " %" + (tm ? `, ${tm > 0 ? "+" : ""}${tm} ms` : "") + (on ? "" : " (heard, not written: right of the lane density thumb)") + from : "—"}${o ? ". Drag it to a lane 6–8 or back home, or Alt + ↑ / ↓" : ""}`;
     const fill = v > 0 ? (on ? `<div class="f" style="background:${col};opacity:${lvl(v)}"></div>` : `<div class="g"></div>`) : "";
     const tick = on && st.feel > 0 ? `<div class="mt" style="left:${(50 + 100 * shapedMs(a, st.feel / 100, k, tm) / sixMs(a)).toFixed(1)}%"></div>` : "";
-    return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${on ? "on" : ""}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
+    return `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="c ${k % 4 === 0 ? "beat" : ""} ${on ? "on" : ""}${mv}" data-k="${k}" title="${tip}">${fill}${tick}</div>`;
   }).join("");
 }
 const laneDens = (i, s) => Math.round((1 - thrOf(i, s)) * 100);
@@ -346,6 +394,7 @@ function shapeSay(a, st) {
     feel: st.feel === 0 ? `on the grid${sw !== 50 ? `, swing ${sw} %` : ""}` : st.feel < 100 ? `${st.feel} % of the loop's push, drag and swing`
       : st.feel === 100 ? "the loop's own timing" : `the loop's timing, ${st.feel - 100} % stronger (at most 0.45 of a step)`,
     dyn: st.dyn === 0 ? "every hit at its lane's middle velocity" : st.dyn === 100 ? "velocities as heard" : st.dyn < 100 ? "accents softened" : "accents stronger",
+    spread: st.spread === 0 ? "into Clap, Ride, Toms: off" : st.spread === 100 ? "into Clap, Ride, Toms: every hit" : "into Clap, Ride, Toms",
   };
 }
 function shapeRow(a, st) {
@@ -353,9 +402,12 @@ function shapeRow(a, st) {
   const knob = (id, label, mean, v, max, sayv, tick) => `<div class="knob" id="k-${id}"><div class="top"><label for="${id}">${label}</label><span class="say">${mean}</span><span class="val">${v} %</span></div>
     <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}">${tick ? `<span class="tick" style="left:${thumbAt(100, 150)}" title="100 %: the loop"></span>` : ""}</div>
     <div class="say">${sayv}</div></div>`;
-  return `<div class="shape">${knob("dens", "Density", "every lane at once", st.density, 100, say.dens, false)}
+  return `<div class="shape s4">${knob("dens", "Density", "every lane at once", st.density, 100, say.dens, false)}
     ${knob("feel", "Feel", "quantised → the loop's timing", st.feel, 150, say.feel, true)}
-    ${knob("dyn", "Dynamics", "flat → as heard", st.dyn, 150, say.dyn, true)}</div>`;
+    ${knob("dyn", "Dynamics", "flat → as heard", st.dyn, 150, say.dyn, true)}
+    <div class="knob" id="k-spread"><div class="top"><label for="spread">Spread</label><span class="seed"><label for="seed">Seed</label><input type="number" id="seed" min="0" max="127" step="1" value="${st.seed}" title="which hits Spread moves: 0–127 (the same Seed as Screenprint's)"><button class="mini" id="seednext" aria-label="Next seed" title="next seed">⟳</button></span><span class="val">${st.spread} %</span></div>
+      <div class="rng"><input type="range" min="0" max="100" step="10" value="${st.spread}" id="spread" title="moves a share of Snare, Open Hat and Perc hits into Clap, Ride / Crash and Low Perc / Toms; each is judged at its new lane's density"></div>
+      <div class="say">${say.spread}</div></div></div>`;
 }
 
 function renderMain() {
@@ -405,16 +457,17 @@ function renderMain() {
     if (laneShown(i, s, L)) html += laneRow(i, s, L, H);
   });
   html += `</table></div>${shapeRow(a, st)}
-    <div class="more ${G.more ? "open" : ""}" id="more"><button class="tog" id="tog" aria-expanded="${G.more}" aria-controls="adv">${G.more ? "▾" : "▸"} More: trims, splits, fine offset</button>
+    <div class="more ${G.more ? "open" : ""}" id="more"><button class="tog" id="tog" aria-expanded="${G.more}" aria-controls="adv">${G.more ? "▾" : "▸"} More: trims, fine offset</button>
       <div class="adv" id="adv"><button class="btn" id="knees" title="set every lane's density to its knee (▲)">Snap to knees</button>
         <button class="btn" id="resettrims" title="every lane back to Density alone">Reset trims</button>
-        <label class="check" title="Split Snare→Clap, Open Hat→Ride/Crash, Perc→Low Perc per hit. Weak on real loops."><input type="checkbox" id="exp" ${st.exp ? "checked" : ""}> Per-hit splits (experimental)</label>
+        ${st.exp ? `<label class="check" title="An older sheet's per-hit splits (retired: Spread replaced them). Untick to turn them off for this loop."><input type="checkbox" id="exp" checked> Per-hit splits (retired)</label>` : ""}
         <label class="vol" title="fine phase: ms the grid starts after the loop's first sample">Offset <input type="number" step="1" value="${a.offset_ms.value}" data-f="offset_ms" aria-label="Offset, ms"> ms</label>
         ${a.offset_ms.source === "override" ? `<button class="mini" data-reset="offset_ms" aria-label="Offset: back to the suggestion">↺</button>` : ""}
         ${cutRow(a)}</div>
       <div class="legend"><span><span class="lg lvl"></span>shade = level (velocity): darker = quieter</span>
         <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
         <span><span class="lg heard"></span>heard, but not written (right of the lane density thumb)</span>
+        <span><span class="lg hand"></span>moved by hand: drag a note to a lane 6–8 or back home (or Alt + ↑ / ↓)</span>
         <span>▲ the knee: where a lane's levels drop off</span><span>a muted lane isn't saved; solo is for the preview only</span></div></div></div>`;
   main.innerHTML = html;
   wire();
@@ -435,10 +488,13 @@ function patchRows(i) {
   });
   $("count").textContent = countText(i, H);
   const say = shapeSay(DATA[i], st);
-  for (const [id, v] of [["dens", st.density], ["feel", st.feel], ["dyn", st.dyn]]) {
+  for (const [id, v] of [["dens", st.density], ["feel", st.feel], ["dyn", st.dyn], ["spread", st.spread]]) {
     const k = $("k-" + id); if (!k) continue;
     k.querySelector(".val").textContent = `${v} %`; k.querySelector(":scope > .say").textContent = say[id];
   }
+  if ($("seed") && document.activeElement !== $("seed")) $("seed").value = st.seed;
+  const first = $("main").querySelector("table.grid .c.mv"); if (first) first.tabIndex = 0;
+  if (G.fc) { const c = $("main").querySelector(`tr[data-lane="${G.fc.s}"] .c[data-k="${G.fc.k}"]`); if (c && c.classList.contains("mv")) c.focus({ preventScroll: true }); G.fc = null; }
   markState();
 }
 
@@ -462,6 +518,76 @@ function wireFader(el, i) {
     if (to === undefined) return;
     e.preventDefault(); set(to);
   });
+}
+
+const rowOf = (L, o, k) => L[o].rel[k] > 0 ? o : SPLITS.find(s => L[s].org[k] === o) || null;
+function targetsOf(i, L, o, k, c) {
+  const st = S[i], out = c !== o ? [o] : [];
+  SPLITS.forEach((s, r) => { if (s !== c && !(L[s].rel[k] > 0) && st.roles[PARENTS[r]] === PARENTS[r]) out.push(s); });
+  return out;
+}
+function placeNote(i, o, k, t) {
+  const st = S[i], key = `${o}:${k}`, keep = st.moves[key];
+  const tryWith = v => { if (v === undefined) delete st.moves[key]; else st.moves[key] = v; return rowOf(slots(i), o, k) === t; };
+  if (tryWith(undefined) || tryWith(t)) return true;
+  tryWith(keep);
+  return false;
+}
+function moveNote(i, s, k, t) {
+  const L = slots(i), o = origin(L, s, k);
+  if (!o || !targetsOf(i, L, o, k, s).includes(t)) return false;
+  if (!placeNote(i, o, k, t)) { toast("That cell is taken", "bad"); return false; }
+  G.fc = { s: t, k }; patchRows(i);
+  return true;
+}
+function wireNotes(i) {
+  const grid = $("main").querySelector("table.grid");
+  let drag = null;
+  const cellAt = (s, k) => grid.querySelector(`tr[data-lane="${s}"] .c[data-k="${k}"]`);
+  const clear = () => grid.querySelectorAll(".c.drop, .c.dragging").forEach(c => c.classList.remove("drop", "dragging"));
+  grid.addEventListener("pointerdown", e => {
+    const c = e.target.closest(".c.mv"); if (!c || e.button !== 0) return;
+    const s = c.closest("tr").dataset.lane, k = +c.dataset.k, L = slots(i), o = origin(L, s, k);
+    if (!o) return;
+    e.preventDefault(); c.focus({ preventScroll: true });
+    drag = { s, k, ts: targetsOf(i, L, o, k, s), t: null, id: e.pointerId };
+    grid.setPointerCapture(e.pointerId); c.classList.add("dragging");
+  });
+  grid.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const el = document.elementFromPoint(e.clientX, e.clientY), tr = el && el.closest("tr[data-lane]");
+    const t = tr && drag.ts.includes(tr.dataset.lane) ? tr.dataset.lane : null;
+    if (t === drag.t) return;
+    if (drag.t) cellAt(drag.t, drag.k).classList.remove("drop");
+    drag.t = t; if (t) cellAt(t, drag.k).classList.add("drop");
+  });
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null; clear();
+    if (grid.hasPointerCapture(e.pointerId)) grid.releasePointerCapture(e.pointerId);
+    if (e.type === "pointerup" && d.t) moveNote(i, d.s, d.k, d.t);
+  };
+  grid.addEventListener("pointerup", end); grid.addEventListener("pointercancel", end);
+  grid.addEventListener("keydown", e => {
+    const c = e.target.closest && e.target.closest(".c.mv"); if (!c) return;
+    const s = c.closest("tr").dataset.lane, k = +c.dataset.k, li = SLOTS.indexOf(s), up = e.key === "ArrowUp";
+    if (e.altKey && (up || e.key === "ArrowDown")) {
+      const L = slots(i), o = origin(L, s, k), ts = targetsOf(i, L, o, k, s).map(t => SLOTS.indexOf(t)).filter(x => up ? x > li : x < li);
+      e.preventDefault(); e.stopPropagation();
+      if (ts.length) moveNote(i, s, k, SLOTS[up ? Math.min(...ts) : Math.max(...ts)]);
+      return;
+    }
+    let next = null;
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const cs = [...c.closest(".cells").querySelectorAll(".c.mv")], j = cs.indexOf(c);
+      next = cs[j + (e.key === "ArrowRight" ? 1 : -1)];
+    } else if (up || e.key === "ArrowDown") {
+      const rows = SLOTS.map((x, j) => [x, j]).filter(([, j]) => up ? j > li : j < li).sort((x, y) => up ? x[1] - y[1] : y[1] - x[1]);
+      for (const [x] of rows) { const n = cellAt(x, k); if (n && n.classList.contains("mv")) { next = n; break; } }
+    }
+    if (next) { e.preventDefault(); e.stopPropagation(); next.focus({ preventScroll: true }); }
+  });
+  const first = grid.querySelector(".c.mv"); if (first) first.tabIndex = 0;
 }
 
 function wireDrag(i) {
@@ -498,11 +624,16 @@ function wire() {
   $("cut").onchange = e => edit(i, { cut: e.target.checked ? "1" : "0" }, "#cut");
   if ($("cuthint")) $("cuthint").onclick = () => edit(i, { cut: "1" });
   document.querySelectorAll("[data-cutreset]").forEach(el => el.onclick = () => edit(i, { cut: "auto" }));
-  $("exp").onchange = e => { st.exp = e.target.checked; rerender("#exp"); };
+  if ($("exp")) $("exp").onchange = e => { st.exp = e.target.checked; rerender(st.exp ? "#exp" : "#tog"); };
+  $("spread").oninput = e => { st.spread = +e.target.value; patchRows(i); };
+  const setSeed = v => { st.seed = Math.max(0, Math.min(127, Math.trunc(+v) || 0)); patchRows(i); };
+  $("seed").onchange = e => { setSeed(e.target.value); e.target.value = st.seed; };
+  $("seednext").onclick = () => setSeed((st.seed + 1) % 128);
+  wireNotes(i);
   $("knees").onclick = () => { const L = slots(i); for (const s of SLOTS) if (L[s].knee > 0) st.trim[s] = L[s].knee - (1 - st.density / 100); patchRows(i); };
   $("resettrims").onclick = () => { for (const s of SLOTS) st.trim[s] = 0; patchRows(i); };
   $("tog").onclick = () => { G.more = !G.more; store.set("l2m.more", G.more ? "1" : "0");
-    $("more").classList.toggle("open", G.more); $("tog").setAttribute("aria-expanded", String(G.more)); $("tog").textContent = `${G.more ? "▾" : "▸"} More: trims, splits, fine offset`; };
+    $("more").classList.toggle("open", G.more); $("tog").setAttribute("aria-expanded", String(G.more)); $("tog").textContent = `${G.more ? "▾" : "▸"} More: trims, fine offset`; };
   $("play").onclick = togglePlay;
   $("vloop").oninput = e => { G.vloop = +e.target.value; if (loopGain) loopGain.gain.value = G.vloop / 100; };
   $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
@@ -573,7 +704,8 @@ function payload(i) {
   for (const s of SLOTS) { lanes[s] = st.mute[s] ? H[s].map(() => 0) : H[s]; timing[s] = L[s].timing_ms; }
   return { id: a.id, lanes, timing, bpm: a.tempo.value, steps: L.kick.rel.length, layout: G.layout, kit: G.kit,
            swing: swingUsed(a), swing_found: swingFound(a), feel: st.feel, dyn: st.dyn,
-           ui: { roles: st.roles, density: st.density, trims: st.trim, exp: st.exp, feel: st.feel, dyn: st.dyn } };
+           ui: { roles: st.roles, density: st.density, trims: st.trim, exp: st.exp, feel: st.feel, dyn: st.dyn,
+                 spread: st.spread, seed: st.seed, moves: encMoves(st.moves) } };
 }
 async function save(i, quiet = false) {
   const p = payload(i), sig = JSON.stringify(p);
@@ -624,9 +756,13 @@ async function shareLink(i) {
   const SH = await SHARE, be = await backend(), st = S[i], sh = await be.shareOf(st.saved, levelsByDensity(i));
   if (!sh) throw new Error("save the loop first");
   const share = { usq: SH.usqOf(sh.bpm), steps: sh.steps, swing: sh.swing, density: sh.density, dyn: sh.dyn, cands: sh.cands };
-  const match = G.shareMatch ? { ...(await be.matchOf(DATA[i].id)), mutes: muteBits(st) } : null;
-  const base = location.origin + location.pathname;
-  const code = SH.encode(share, { kit: sh.kit, single: sh.single, title: st.shareTitle || "", match, base });
+  let match = G.shareMatch ? { ...(await be.matchOf(DATA[i].id)), mutes: muteBits(st) } : null;
+  const base = location.origin + location.pathname, enc = () => SH.encode(share, { kit: sh.kit, single: sh.single, title: st.shareTitle || "", match, base });
+  let code;
+  try { code = enc(); } catch (e) {
+    if (!(match && !match.movesLeft && e.message === SH.TOO_LONG)) throw e;
+    match = { ...(await be.matchOf(DATA[i].id, { moves: false })), mutes: muteBits(st) }; code = enc();
+  }
   return { link: base + "#s=" + code, share, notes: SH.notesAt(share), sh, match };
 }
 function buildSharePop(i) {
@@ -662,7 +798,7 @@ async function renderSharePop(i) {
     `<li>The notes at Density ${p.density} %: ${notes.length} hit${notes.length === 1 ? "" : "s"} on ${lanes} lane${lanes === 1 ? "" : "s"}, with their velocities${moved ? " and timing" : ""}</li>`,
     `<li>What the rest of Density's range writes (${more} more hit${more === 1 ? "" : "s"} up to 100 %), so whoever opens it can move Density and Dynamics</li>`,
     `<li>${esc(kit)} · ${sh.single ? "1 track" : "8 tracks"} · ${bpmText(sh.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"}</li>`,
-    r.match ? `<li>Your settings for this loop (tempo, bars, Density, Feel, Dynamics, roles, mutes) and the file's fingerprint</li>` : "",
+    r.match ? `<li>Your settings for this loop (tempo, bars, Density, Feel, Dynamics, roles, Spread, mutes${r.match.movesLeft ? "; not the hand moves: too many for a link, the notes still carry them" : ", hand moves"}) and the file's fingerprint</li>` : "",
     `<li class="no">No audio, and no file name unless you type it as the title</li>`].join("");
   $("shareurl").value = r.link;
   $("sharelen").textContent = `${r.link.length} characters, well under the ~2,000 that browsers and chat apps keep whole.`;

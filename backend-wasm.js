@@ -1,5 +1,5 @@
 import { LANES, MAX_SECONDS } from "./l2m-engine.js";
-import { notesOf } from "./share.js";
+import { notesOf, ROW_MAX } from "./share.js";
 
 export { LANES };
 export const NAMES = { kick: "Kick", snare: "Snare", chat: "Closed Hat", ohat: "Open Hat", perc: "Perc", clap: "Clap",
@@ -11,10 +11,10 @@ const DEFAULT_DENSITY = 72;
 const FLAG_TEMPO = 0.55, NOTE_PHASE = 0.55;
 export const SHEET = "loop2midi-sheet.tsv", REPORT = "loop2midi-report.tsv";
 export const COLS = ["file", "size", "bpm", "bars", "offset_ms", "rotate", "kind", "swing", "roles", "density", "trims", "exp",
-                     "cut", "feel", "dyn"];
+                     "cut", "feel", "dyn", "spread", "seed", "moves"];
 export const HEADER = "# loop2midi's sheet: one row per loop (file name + size). Edit bpm / bars / offset_ms / rotate /\n" +
   "# kind (mix or stem:KICK|SNR|HAT|PERC) / swing / cut (1 = a cut from a song), or leave 'auto'.\n" +
-  "# roles, density, trims, exp, feel, dyn (Feel / Dynamics %): the page's.\n";
+  "# roles, density, trims, exp, feel, dyn (Feel / Dynamics %), spread, seed, moves (lanes 6-8): the page's.\n";
 export const REPORT_COLS = ["file", "subfolder", "seconds", "bpm", "bpm_source", "bpm_conf", "bars", "bar1", "bar1_conf", "swing",
   "source", ...LANES.map(l => `n_${l}`), "n_total", "kick_push_ms", "snare_push_ms", "flags", "notes", "mid"];
 const SONG_MSG = s => `${s.toFixed(1)} s: over ${MAX_SECONDS} s: a song: Song → loops needs the local app`;
@@ -59,7 +59,8 @@ export function decMap(s, cast = String) {
 export function uiOf(r) {
   const num = k => (r[k] !== undefined && !["", "auto", null].includes(r[k])) ? parseFloat(r[k]) : null;
   return { roles: decMap(r.roles), density: num("density"), trims: decMap(r.trims, parseFloat), exp: r.exp === "1",
-           feel: num("feel"), dyn: num("dyn") };
+           feel: num("feel"), dyn: num("dyn"), spread: num("spread") || 0, seed: Math.trunc(num("seed") || 0),
+           moves: ["", "auto", null, undefined].includes(r.moves) ? "" : r.moves };
 }
 
 export class Sheet {
@@ -102,7 +103,39 @@ export function memoryStore() {
   return { all: async () => [...m.values()], put: async (k, v) => { m.set(k, v); }, clear: async () => m.clear() };
 }
 
-export function laneSlots(a, roles = {}, exp = false) {
+const PARENTS = ["snare", "ohat", "perc"], SPLITS = ["clap", "cymbal", "lowperc"];
+function fmix32(h) { h ^= h >>> 16; h = Math.imul(h, 0x85EBCA6B); h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35); h ^= h >>> 16; return h >>> 0; }
+export const spreadSteps = sp => Math.max(0, Math.min(10, Math.floor((+sp || 0) / 10 + 0.5)));
+export const spreadPicks = (sp10, seed, pair, step) => sp10 > 0 && (fmix32(Math.imul(seed, 0x9E3779B1) ^ Math.imul(pair, 0x85EBCA77) ^ Math.imul(step, 0xC2B2AE3D)) & 0xFFFF) < sp10 * 6554;
+export function decMoves(text) {
+  const out = {};
+  for (const part of String(text || "").split(",")) {
+    const m = /^([a-z]+):([0-9]{1,3})>([a-z]+)$/.exec(part.replace(/^ +| +$/g, ""));
+    if (!m) continue;
+    const li = LANES.indexOf(m[1]), step = +m[2];
+    if (li >= 0 && li < 5 && step >= 1 && step <= 64 && (SPLITS.includes(m[3]) || m[3] === m[1])) out[`${m[1]}:${step - 1}`] = m[3];
+  }
+  return out;
+}
+function spreadMoves(out, n, roles, spread, seed, movesText) {
+  const sp = spreadSteps(spread), moves = decMoves(movesText);
+  if (sp <= 0 && !Object.keys(moves).length) return;
+  const held = {};
+  SPLITS.forEach((to, r) => { held[to] = out[to].rel.map(v => (roles[PARENTS[r]] ?? PARENTS[r]) !== PARENTS[r] || v > 0); });
+  const move = (x, y, k) => { out[y].rel[k] = out[x].rel[k]; out[y].timing_ms[k] = out[x].timing_ms[k]; out[x].rel[k] = 0; out[x].timing_ms[k] = 0; held[y][k] = true; };
+  for (let k = 0; k < n; k++) {
+    const done = new Set();
+    for (const lane of LANES.slice(0, 5)) {
+      const to = moves[`${lane}:${k}`];
+      if (SPLITS.includes(to) && out[lane].rel[k] > 0 && !held[to][k]) { move(lane, to, k); done.add(lane); }
+    }
+    PARENTS.forEach((lane, r) => {
+      if (done.has(lane) || !spreadPicks(sp, seed, r, k) || held[SPLITS[r]][k] || moves[`${lane}:${k}`] === lane) return;
+      if (out[lane].rel[k] > 0) move(lane, SPLITS[r], k);
+    });
+  }
+}
+export function laneSlots(a, roles = {}, exp = false, spread = 0, seed = 0, moves = "") {
   const src = a[exp ? "lanes_split" : "lanes"], n = src.kick.rel.length, out = {};
   for (const s of LANES) out[s] = { rel: [...src[s].rel], timing_ms: [...src[s].timing_ms], knee: src[s].knee };
   for (const lane of ["snare", "ohat", "perc"]) {
@@ -114,6 +147,7 @@ export function laneSlots(a, roles = {}, exp = false) {
       out[lane] = { rel: Array(n).fill(0), timing_ms: Array(n).fill(0), knee: 0, moved: to };
     }
   }
+  spreadMoves(out, n, roles, spread, seed, moves);
   return out;
 }
 function wmedian(xs, ws) {
@@ -222,6 +256,8 @@ export function specOf(ui, r, { density, knees, feel, dyn, kitIndex }) {
   const parts = [`d=${ui.density ?? density}`, "on=11111111", `kit=${kitIndex}`, `feel=${ui.feel ?? feel}`, `dyn=${ui.dyn ?? dyn}`,
     `roles=${roles.snare === "clap" ? 1 : 0}${roles.ohat === "cymbal" ? 1 : 0}${roles.perc === "lowperc" ? 1 : 0}`,
     `knees=${knees && !Object.keys(ui.trims).length ? 1 : 0}`, `exp=${ui.exp ? 1 : 0}`, "bars=0"];
+  if (ui.spread) parts.push(`sp=${ui.spread}`, `seed=${ui.seed || 0}`);
+  if (ui.moves) parts.push(`mv=${String(ui.moves).replace(/,/g, ";")}`);
   const sw = r.swing ?? "auto";
   if (!["", "auto", null].includes(sw)) parts.push(`swing=${parseFloat(sw)}`);
   if (Object.keys(ui.trims).length) parts.push(`trim=${LANES.map(s => ui.trims[s] || 0).join(":")}`);
@@ -276,7 +312,7 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     const ui = j.ui || {};
     const trimText = Object.entries(ui.trims || {}).map(([k, v]) => `${k}=${Number.isInteger(v) ? String(v) : pyFloat(pyRound(v, 3))}`).join(",");
     await sheet.put(lp.name, lp.size, { roles: encMap(ui.roles || {}), density: ui.density, trims: trimText, exp: ui.exp ? "1" : "0",
-                                        feel: ui.feel, dyn: ui.dyn });
+                                        feel: ui.feel, dyn: ui.dyn, spread: ui.spread ?? 0, seed: ui.seed ?? 0, moves: ui.moves || "" });
     const kit = kitNames.indexOf(j.kit);
     if (kit < 0) throw new Error(`no kit ${j.kit}`);
     const levels = {};
@@ -332,7 +368,7 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
       if (!sheet.rows.has(keyOf(name, String(lp.size)))) await sheet.put(name, lp.size);
       const a = analyseLoop(text, x.r), ui = a.ui;
       const H = Object.fromEntries(LANES.map((s, l) => [s, pattern.levels[l]]));
-      const L = laneSlots(a, ui.roles, ui.exp);
+      const L = laneSlots(a, ui.roles, ui.exp, ui.spread, ui.seed, ui.moves);
       const bpm = +a.tempo.value, six = 60000 / bpm / 4;
       const midRel = join(sub, stemOf(name) + ".mid"), midShown = join(out.label, midRel);
       if (await out.exists(midRel) && !overwrite) Object.assign(row, { status: "kept", mid: `kept: ${midShown} (already there; overwrite to replace)` });
@@ -400,12 +436,18 @@ export async function createBackend({ pool, store = memoryStore(), output = memo
     m.share.cands = cands.map(([k, slot, dmin, level]) => [k, slot, dmin, level, off.get(slot * 256 + k)]);
     return m.share;
   }
-  async function matchOf(id) {
+  async function matchOf(id, opts = {}) {
     const lp = loops.get(id);
     if (!lp) throw new Error("no such loop (drop it again)");
     const hash = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", lp.bytes)).slice(0, 8);
-    const r = sheet.get(lp.name, lp.size);
-    return { hash, size: lp.size, row: COLS.slice(2).map(c => r[c] ?? "auto") };
+    const r = sheet.get(lp.name, lp.size), row = COLS.slice(2).map(c => r[c] ?? "auto"), at = c => COLS.indexOf(c) - 2;
+    const keep = (c, ok) => { const ps = ["", "auto"].includes(row[at(c)]) ? [] : String(row[at(c)]).split(",").filter(ok); row[at(c)] = ps.length ? ps.join(",") : "auto"; };
+    keep("roles", p => { const [k, v] = p.split("="); return k !== v; });
+    keep("trims", p => !(parseFloat(p.split("=")[1]) === 0));
+    const bytes = () => new TextEncoder().encode(row.map(v => String(v).replace(/[\t\r\n]/g, " ")).join("\t")).length;
+    let movesLeft = false;
+    if ((opts.moves === false || bytes() > ROW_MAX) && row[at("moves")] !== "auto") { row[at("moves")] = "auto"; movesLeft = true; }
+    return { hash, size: lp.size, row, movesLeft };
   }
   async function matches(bytes, m) {
     if (!m || bytes.byteLength !== m.size) return false;
