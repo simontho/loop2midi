@@ -55,9 +55,72 @@ function setSquares(v) {
   document.body.classList.toggle("sq-color", G.squares === "color");
   markSquares();
 }
-G.snd = ["gm", "clicks"].includes(store.get("l2m.sound")) ? store.get("l2m.sound") : "synth";
-const SOUND = `<div class="tgrp"><span id="sndl">Sound</span><div class="seg" id="snd" role="group" aria-labelledby="sndl"><button data-v="synth">Synth</button><button data-v="gm">GM</button><button data-v="clicks">Clicks</button></div></div>`;
-function wireSound() { const seg = v => { G.snd = v; store.set("l2m.sound", v); setSeg("snd", G.snd, seg); }; setSeg("snd", G.snd, seg); }
+G.snd = L2MV.readSound(store.get("l2m.sound"));
+G.sndctl = L2MV.readCtl(store.get("l2m.soundctl"));
+G.shapeOpen = false;
+const SHAPE_KNOB = k => { const c = L2MV.CTL[k];
+  return `<div class="knob"><div class="top"><label for="shp-${k}">${c.name}</label><span class="val" id="shpv-${k}"></span></div>
+    <div class="rng"><input type="range" id="shp-${k}" data-ctl="${k}" min="${c.min}" max="${c.max}" step="1">${c.min < 0 ? `<span class="tick" style="left:${-c.min / (c.max - c.min) * 100}%"></span>` : ""}</div><div class="say">${c.say}</div></div>`; };
+const SOUND = `<div class="tgrp" id="sndgrp"><span id="sndl">Sound</span><span class="kitc sndc" role="group" aria-labelledby="sndl"><button class="mini" id="sndprev" aria-label="Previous sound (Shift + [)" title="previous sound (Shift + [)">‹</button><select id="snd" aria-label="Sound">${L2MV.ORDER.map(id => `<option value="${id}" title="${esc(L2MV.title(id))}">${L2MV.label(id)}</option>`).join("")}</select><button class="mini" id="sndnext" aria-label="Next sound (Shift + ])" title="next sound (Shift + ])">›</button></span>
+  <span class="popwrap" id="shapewrap"><button class="mini shapebtn" id="shapebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shapepop" title="shape the preview sound: Decay, Tone, Tune, Drive (the .mid doesn't change)">Shape ▾</button>
+    <div class="pop shapepop" id="shapepop" role="dialog" aria-labelledby="shapeh" hidden><h4 id="shapeh"></h4><div class="sub">the preview only: the .mid doesn't change</div>
+      <div class="k4">${Object.keys(L2MV.CTL).map(SHAPE_KNOB).join("")}</div>
+      <div class="hearl" id="hearl">Hear a lane</div><div class="lanes" role="group" aria-labelledby="hearl">${SLOTS.map(s => `<button class="mini" data-hear="${s}">${NAME[s]}</button>`).join("")}</div>
+      <div class="foot"><span id="shapest"></span><button class="mini" id="shapereset">Reset</button></div></div></span></div>`;
+const sndCtl = () => L2MV.ctlOf(G.sndctl, G.snd);
+function syncSound() {
+  const clicks = G.snd === "clicks", c = sndCtl(), ed = !clicks && !L2MV.isCentre(c);
+  if (eng) { eng.set = G.snd; eng.c = c; eng.apply(); }
+  const sel = $("snd"); if (!sel) return;
+  sel.value = G.snd; sel.title = L2MV.title(G.snd);
+  const b = $("shapebtn"); b.disabled = clicks; b.classList.toggle("edited", ed);
+  b.title = clicks ? "Clicks has no shape" : `shape the preview sound: Decay, Tone, Tune, Drive (the .mid doesn't change)${ed ? "; changed for this set" : ""}`;
+  $("shapeh").textContent = `${L2MV.label(G.snd)} · shape the preview sound`;
+  for (const k of Object.keys(L2MV.CTL)) { const el = $("shp-" + k); el.value = c[k]; el.setAttribute("aria-valuetext", L2MV.CTL[k].fmt(c[k])); $("shpv-" + k).textContent = L2MV.CTL[k].fmt(c[k]); }
+  $("shapest").textContent = ed ? "changed from the design · kept for this set in this browser" : "as designed";
+  $("shapereset").disabled = !ed;
+}
+function setSound(id, refocus) {
+  G.snd = L2MV.readSound(id); store.set("l2m.sound", G.snd);
+  if (G.snd === "clicks" && G.shapeOpen) setShape(false, false);
+  syncSound();
+  const el = refocus && $(refocus); if (el) el.focus({ preventScroll: true });
+}
+function stepSound(d, refocus) { const o = L2MV.ORDER, j = o.indexOf(G.snd); setSound(o[((j + d) % o.length + o.length) % o.length], refocus); }
+function setCtl(k, v) {
+  const c = { ...sndCtl(), [k]: L2MV.clampCtl(k, v) };
+  if (L2MV.isCentre(c)) delete G.sndctl[G.snd]; else G.sndctl[G.snd] = c;
+  store.set("l2m.soundctl", JSON.stringify(G.sndctl)); syncSound();
+}
+function setShape(open, refocus = true) {
+  const pop = $("shapepop"), btn = $("shapebtn"); if (!pop || !btn) { G.shapeOpen = false; return; }
+  if (open && G.snd === "clicks") open = false;
+  G.shapeOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
+  if (open) pop.classList.toggle("flip", btn.getBoundingClientRect().left + pop.offsetWidth > document.documentElement.clientWidth - 16);
+  if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) $("shp-dec").focus(); }
+  else if (refocus) btn.focus();
+}
+function hearLane(s) { audioReady(); voice(s, ctx.currentTime + .02, 110); }
+function wireSound() {
+  const sel = $("snd"); if (!sel) return;
+  sel.onchange = () => setSound(sel.value, "snd");
+  $("sndprev").onclick = () => stepSound(-1, "sndprev"); $("sndnext").onclick = () => stepSound(1, "sndnext");
+  $("shapebtn").onclick = () => setShape(!G.shapeOpen);
+  $("shapereset").onclick = () => { delete G.sndctl[G.snd]; store.set("l2m.soundctl", JSON.stringify(G.sndctl)); syncSound(); $("shp-dec").focus(); };
+  document.querySelectorAll("#shapepop [data-hear]").forEach(b => b.onclick = () => hearLane(b.dataset.hear));
+  document.querySelectorAll("#shapepop [data-ctl]").forEach(el => {
+    const k = el.dataset.ctl, c = L2MV.CTL[k];
+    el.oninput = () => setCtl(k, +el.value);
+    el.onkeydown = e => {
+      const v = sndCtl()[k], st = e.shiftKey ? 5 : 1;
+      const to = { ArrowLeft: v - st, ArrowDown: v - st, ArrowRight: v + st, ArrowUp: v + st, PageDown: v - c.page, PageUp: v + c.page, Home: c.min, End: c.max }[e.key];
+      if (to === undefined) return;
+      e.preventDefault(); setCtl(k, to);
+    };
+  });
+  syncSound();
+  if (G.shapeOpen) setShape(true, false);
+}
 const KITC = `<div class="tgrp"><span id="kitcl">Kit</span><span class="kitc" role="group" aria-labelledby="kitcl"><button class="mini" id="kitprev" aria-label="Previous kit ([)" title="previous kit ([)">‹</button><select id="kitc" aria-label="Kit"></select><button class="mini" id="kitnext" aria-label="Next kit (])" title="next kit (])">›</button></span></div>`;
 function setKit(name, refocus) {
   if (!G.kits[name] || name === G.kit) return;
@@ -237,7 +300,7 @@ function renderHeader() {
 }
 function setMenu(open, refocus = true) {
   G.menu = open; $("pop").hidden = !open; $("setbtn").setAttribute("aria-expanded", String(open));
-  if (open) $("kit").focus(); else if (refocus) $("setbtn").focus();
+  if (open) { if (G.shapeOpen) setShape(false, false); $("kit").focus(); } else if (refocus) $("setbtn").focus();
 }
 
 function renderList() {
@@ -636,7 +699,7 @@ function wire() {
     $("more").classList.toggle("open", G.more); $("tog").setAttribute("aria-expanded", String(G.more)); $("tog").textContent = `${G.more ? "▾" : "▸"} More: trims, fine offset`; };
   $("play").onclick = togglePlay;
   $("vloop").oninput = e => { G.vloop = +e.target.value; if (loopGain) loopGain.gain.value = G.vloop / 100; };
-  $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
+  $("vmidi").oninput = e => setVmidi(+e.target.value);
   const startSeg = v => { G.start = v; setSeg("start", G.start, startSeg); restart(); };
   wireSound(); wireKit(); setSeg("start", G.start, startSeg); wireSquares();
   $("saveone").onclick = saveOne;
@@ -806,7 +869,7 @@ async function renderSharePop(i) {
 function setSharePop(open, refocus = true) {
   const pop = $("sharepop"), btn = $("sharebtn"); if (!pop || !btn) return;
   G.shareOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
-  if (open) { if (G.menu) setMenu(false, false); buildSharePop(G.sel); $("sharetitle").focus(); renderSharePop(G.sel); }
+  if (open) { if (G.menu) setMenu(false, false); if (G.shapeOpen) setShape(false, false); buildSharePop(G.sel); $("sharetitle").focus(); renderSharePop(G.sel); }
   else if (refocus) btn.focus();
 }
 async function copyLink() {
@@ -967,7 +1030,7 @@ function renderShared() {
   html += `<div class="drop make"><b>Make your own:</b> drop a drum loop on the left and get its MIDI. It never leaves your computer.</div>`;
   main.innerHTML = html;
   $("play").onclick = togglePlay;
-  $("vmidi").oninput = e => { G.vmidi = +e.target.value; };
+  $("vmidi").oninput = e => setVmidi(+e.target.value);
   wireSound(); wireSquares();
   document.querySelectorAll("[data-sm]").forEach(el => el.onclick = () => { sh.muted ^= 1 << +el.dataset.sm; renderShared(); const b = document.querySelector(`[data-sm="${el.dataset.sm}"]`); if (b) b.focus(); });
   if (v2) {
@@ -1016,71 +1079,17 @@ function startShared() {
   }, 25);
 }
 
-let ctx, timer, nextT, stepI, src, loopGain;
+let ctx, timer, nextT, stepI, src, loopGain, eng;
 const PH = new Set();
 G.vloop = 80; G.vmidi = 70; G.start = "bar1";
-const DEC = { kick: .35, snare: .18, clap: .2, chat: .05, ohat: .35, cymbal: 1.2, perc: .12, lowperc: .3 };
-const CLICK = { kick: 220, snare: 440, chat: 1760, ohat: 1320, perc: 660, clap: 520, cymbal: 2400, lowperc: 330 };
 let noiseBuf;
-const GMV = {
-  35: [{ o: "sine", f: [110, 40], sw: .12, d: .55, g: 1 }, { n: "lowpass", f: 900, d: .02, g: .35 }],
-  36: [{ o: "sine", f: [150, 48], sw: .08, d: .38, g: 1 }, { n: "highpass", f: 2500, d: .012, g: .25 }],
-  37: [{ o: "triangle", f: [1650, 1500], d: .04, g: .45 }, { n: "bandpass", f: 3200, q: 3, d: .03, g: .7 }],
-  38: [{ o: "triangle", f: [200, 170], sw: .08, d: .12, g: .55 }, { n: "bandpass", f: 2200, q: .7, d: .22, g: .8 }],
-  39: [{ n: "bandpass", f: 1200, q: 2, d: .012, g: .9, at: [0, .011, .022] }, { n: "bandpass", f: 1100, q: 1.5, d: .16, g: .7, at: [.03] }],
-  40: [{ o: "square", f: [260, 210], sw: .04, d: .06, g: .25 }, { n: "highpass", f: 2800, d: .14, g: .9 }],
-  41: [{ o: "sine", f: [105, 78], sw: .3, d: .45, g: .9 }],
-  42: [{ n: "highpass", f: 8000, d: .045, g: .7 }],
-  43: [{ o: "sine", f: [135, 100], sw: .25, d: .4, g: .9 }],
-  44: [{ n: "bandpass", f: 9000, q: 1.2, d: .07, g: .6 }],
-  45: [{ o: "sine", f: [165, 125], sw: .2, d: .35, g: .9 }],
-  46: [{ n: "highpass", f: 7000, d: .42, g: .6 }],
-  49: [{ n: "highpass", f: 4200, d: 1.4, g: .6 }, { n: "bandpass", f: 6500, q: .8, d: .3, g: .3 }],
-  51: [{ n: "bandpass", f: 7000, q: 2, d: .8, g: .35 }, { o: "square", f: [527, 527], d: .9, g: .07, hp: 3000 },
-       { o: "square", f: [797, 797], d: .9, g: .07, hp: 3000 }],
-  54: [{ n: "highpass", f: 9000, d: .2, g: .5, at: [0, .025] }, { o: "square", f: [5300, 5300], d: .12, g: .04, hp: 4000 }],
-  56: [{ o: "square", f: [562, 562], d: .3, g: .25, bp: 700 }, { o: "square", f: [845, 845], d: .3, g: .25, bp: 700 }],
-  61: [{ o: "sine", f: [300, 260], sw: .05, d: .14, g: .8 }],
-  62: [{ o: "sine", f: [380, 340], sw: .03, d: .07, g: .8 }, { n: "bandpass", f: 1800, q: 2, d: .02, g: .3 }],
-  64: [{ o: "sine", f: [210, 190], sw: .08, d: .28, g: .85 }],
-  70: [{ n: "highpass", f: 6500, d: .06, g: .55 }],
-  75: [{ o: "sine", f: [2500, 2450], d: .06, g: .6 }],
-  81: [{ o: "sine", f: [4200, 4200], d: 1.1, g: .18 }, { o: "sine", f: [6200, 6200], d: .8, g: .07 }],
-};
 const gmNote = s => ((/^GM/.test(G.kit) && G.kits[G.kit]) || G.kits.GM || {})[s];
-function gmVoice(note, t, v) {
-  for (const p of GMV[note] || GMV[38]) for (const dt of p.at || [0]) {
-    const t0 = t + dt, g = ctx.createGain();
-    g.gain.setValueAtTime(v * p.g, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + p.d); g.connect(ctx.destination);
-    let node, out = g;
-    if (p.bp || p.hp) { const f = ctx.createBiquadFilter(); f.type = p.bp ? "bandpass" : "highpass"; f.frequency.value = p.bp || p.hp; f.connect(g); out = f; }
-    if (p.o) {
-      node = ctx.createOscillator(); node.type = p.o;
-      node.frequency.setValueAtTime(p.f[0], t0); if (p.f[1] !== p.f[0]) node.frequency.exponentialRampToValueAtTime(p.f[1], t0 + (p.sw || p.d));
-      node.connect(out); node.start(t0);
-    } else {
-      node = ctx.createBufferSource(); node.buffer = noiseBuf;
-      const f = ctx.createBiquadFilter(); f.type = p.n; f.frequency.value = p.f; if (p.q) f.Q.value = p.q;
-      node.connect(f); f.connect(out); node.start(t0);
-    }
-    node.stop(t0 + p.d + .05);
-  }
+function engReady() {
+  if (!eng) { eng = L2MV.engine(ctx); eng.set = G.snd; eng.c = sndCtl(); eng.setVol(G.vmidi / 100); eng.apply(); }
+  return eng;
 }
-function voice(s, t, vel) {
-  const v = (vel / 127) ** 2 * (G.vmidi / 100);
-  if (G.snd === "gm") return gmVoice(gmNote(s), t, v);
-  const g = ctx.createGain();
-  g.connect(ctx.destination);
-  const dec = G.snd === "clicks" ? .03 : DEC[s];
-  g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + dec);
-  const tone = (f0, f1, dur) => { const o = ctx.createOscillator(); o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); o.connect(g); o.start(t); o.stop(t + dur + .05); };
-  const noise = (f, type) => { const n = ctx.createBufferSource(); n.buffer = noiseBuf; const fl = ctx.createBiquadFilter(); fl.type = type; fl.frequency.value = f;
-    n.connect(fl); fl.connect(g); n.start(t); n.stop(t + dec + .05); };
-  if (G.snd === "clicks") return tone(CLICK[s], CLICK[s], .03);
-  if (s === "kick") tone(150, 45, dec); else if (s === "lowperc") tone(180, 110, dec); else if (s === "perc") tone(520, 480, dec);
-  else if (s === "snare") { noise(1500, "highpass"); tone(200, 180, .08); } else if (s === "clap") noise(1200, "bandpass");
-  else noise(s === "cymbal" ? 4000 : 7000, "highpass");
-}
+function voice(s, t, vel) { engReady().hit(s, t, vel, G.snd === "gm" ? gmNote(s) : undefined); }
+function setVmidi(v) { G.vmidi = v; if (eng) eng.setVol(v / 100); }
 async function buffer(i) {
   if (!S[i].buffer) S[i].buffer = await ctx.decodeAudioData(await audioBytes(DATA[i].id));
   return S[i].buffer;
@@ -1094,7 +1103,7 @@ function stop() {
 function audioReady() {
   ctx = ctx || new AudioContext();
   if (ctx.state === "suspended") ctx.resume();
-  if (!noiseBuf) { noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 1.5, ctx.sampleRate); const d = noiseBuf.getChannelData(0); for (let k = 0; k < d.length; k++) d[k] = Math.random() * 2 - 1; }
+  engReady();
 }
 function lightStep(k, at) {
   const t = setTimeout(() => { PH.delete(t); if (!G.playing) return;
@@ -1106,6 +1115,7 @@ async function start() {
   if (G.view === "shared") return startShared();
   const i = G.sel, a = DATA[i]; if (!a || !a.lanes) return;
   audioReady();
+  if (eng.latReady) await eng.latReady;
   const buf = await buffer(i);
   if (!G.playing || G.sel !== i || timer) return;
   const six = 60 / a.tempo.value / 4, n = a.lanes.kick.rel.length;
@@ -1136,10 +1146,12 @@ function setPlayButton() { const b = $("play"); if (!b) return; b.innerHTML = pl
 function togglePlay() { G.playing = !G.playing; if (G.playing) start(); else stop(); setPlayButton(); }
 function restart() { if (G.playing) { stop(); start(); } }
 document.addEventListener("keydown", ev => {
-  if ((ev.key !== "[" && ev.key !== "]") || G.mode !== "loops" || G.view !== "loop" || document.body.classList.contains("listen-open") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-  const t = ev.target;
-  if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable || !$("kitc")) return;
-  ev.preventDefault(); stepKit(ev.key === "]" ? 1 : -1);
+  const br = ev.code === "BracketLeft" || ev.code === "BracketRight" || "[]{}".includes(ev.key) && ev.key.length === 1;
+  if (!br || G.mode !== "loops" || document.body.classList.contains("listen-open") || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const t = ev.target, up = ev.key === "]" || ev.key === "}" || (ev.key !== "[" && ev.key !== "{" && ev.code === "BracketRight");
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || t.isContentEditable) return;
+  if (ev.shiftKey) { if (!["loop", "shared"].includes(G.view) || !$("snd")) return; ev.preventDefault(); stepSound(up ? 1 : -1); }
+  else { if (G.view !== "loop" || !$("kitc")) return; ev.preventDefault(); stepKit(up ? 1 : -1); }
 });
 document.addEventListener("keydown", ev => {
   if (ev.key !== " " || G.mode !== "loops" || document.body.classList.contains("listen-open") || !["loop", "shared"].includes(G.view) || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -1308,9 +1320,11 @@ async function init() {
   setSeg("modes", G.mode, setMode);
   $("setbtn").onclick = () => setMenu(!G.menu);
   document.addEventListener("pointerdown", e => { if (G.menu && !e.target.closest("#setwrap")) setMenu(false, false);
-    if (G.shareOpen && !e.target.closest("#sharewrap")) setSharePop(false, false); });
+    if (G.shareOpen && !e.target.closest("#sharewrap")) setSharePop(false, false);
+    if (G.shapeOpen && !e.target.closest("#sndgrp")) setShape(false, false); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && G.menu) { e.preventDefault(); setMenu(false); }
-    else if (e.key === "Escape" && G.shareOpen) { e.preventDefault(); setSharePop(false); } });
+    else if (e.key === "Escape" && G.shareOpen) { e.preventDefault(); setSharePop(false); }
+    else if (e.key === "Escape" && G.shapeOpen) { e.preventDefault(); setShape(false); } });
   const sdrop = $("songdrop");
   ["dragenter", "dragover"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.remove("over"); }));
