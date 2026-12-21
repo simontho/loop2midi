@@ -544,7 +544,7 @@ function wireNotes(i) {
   const grid = $("main").querySelector("table.grid");
   let drag = null;
   const cellAt = (s, k) => grid.querySelector(`tr[data-lane="${s}"] .c[data-k="${k}"]`);
-  const clear = () => grid.querySelectorAll(".c.drop, .c.dragging").forEach(c => c.classList.remove("drop", "dragging"));
+  const clear = () => grid.querySelectorAll(".c.tgt, .c.dragging").forEach(c => c.classList.remove("tgt", "dragging"));
   grid.addEventListener("pointerdown", e => {
     const c = e.target.closest(".c.mv"); if (!c || e.button !== 0) return;
     const s = c.closest("tr").dataset.lane, k = +c.dataset.k, L = slots(i), o = origin(L, s, k);
@@ -558,8 +558,8 @@ function wireNotes(i) {
     const el = document.elementFromPoint(e.clientX, e.clientY), tr = el && el.closest("tr[data-lane]");
     const t = tr && drag.ts.includes(tr.dataset.lane) ? tr.dataset.lane : null;
     if (t === drag.t) return;
-    if (drag.t) cellAt(drag.t, drag.k).classList.remove("drop");
-    drag.t = t; if (t) cellAt(t, drag.k).classList.add("drop");
+    if (drag.t) cellAt(drag.t, drag.k).classList.remove("tgt");
+    drag.t = t; if (t) cellAt(t, drag.k).classList.add("tgt");
   });
   const end = e => {
     if (!drag || e.pointerId !== drag.id) return;

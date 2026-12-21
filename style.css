@@ -183,7 +183,7 @@ tr[data-lane="cymbal"] { --lc: var(--sq-cymbal); } tr[data-lane="lowperc"] { --l
 .c .mt { position: absolute; top: 0; height: 8px; width: 2px; margin-left: -1px; background: var(--bg); }
 .c.mv { cursor: grab; }
 .c.hand::before { content: ""; position: absolute; inset: 0; outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
-.c.drop { background: var(--accentsoft); outline: 2px solid var(--accent); outline-offset: -2px; }
+.c.tgt { background: var(--accentsoft); outline: 2px solid var(--accent); outline-offset: -2px; }
 .c.dragging { opacity: .45; cursor: grabbing; }
 .c.now::after { content: ""; position: absolute; inset: auto 0 0 0; height: 3px; background: var(--accent); z-index: 2; }
 .lname { width: 214px; min-width: 214px; padding-right: 10px !important; white-space: nowrap; }
