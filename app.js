@@ -57,28 +57,65 @@ function setSquares(v) {
 }
 G.snd = L2MV.readSound(store.get("l2m.sound"));
 G.sndctl = L2MV.readCtl(store.get("l2m.soundctl"));
+G.lanectl = L2MV.readLanes(store.get("l2m.lanectl"));
+G.shapePick = "set";
 G.shapeOpen = false;
+const SHAPE_PICK = ["set", ...[...SLOTS].reverse()];
 const SHAPE_KNOB = k => { const c = L2MV.CTL[k];
   return `<div class="knob"><div class="top"><label for="shp-${k}">${c.name}</label><span class="val" id="shpv-${k}"></span></div>
-    <div class="rng"><input type="range" id="shp-${k}" data-ctl="${k}" min="${c.min}" max="${c.max}" step="1">${c.min < 0 ? `<span class="tick" style="left:${-c.min / (c.max - c.min) * 100}%"></span>` : ""}</div><div class="say">${c.say}</div></div>`; };
+    <div class="rng"><input type="range" id="shp-${k}" data-ctl="${k}" min="${c.min}" max="${c.max}" step="1">${c.min < 0 ? `<span class="tick" style="left:${-c.min / (c.max - c.min) * 100}%"></span>` : ""}</div><div class="say" id="shps-${k}">${c.say}</div></div>`; };
+const SHAPE_RADIO = (p, cls) => `<button class="mini ${cls}" role="radio" data-pick="${p}" aria-checked="false" tabindex="-1" aria-label="${p === "set" ? "Global" : NAME[p]}">${p === "set" ? "Global" : NAME[p]}</button>`;
 const SOUND = `<div class="tgrp" id="sndgrp"><span id="sndl">Sound</span><span class="kitc sndc" role="group" aria-labelledby="sndl"><button class="mini" id="sndprev" aria-label="Previous sound (Shift + [)" title="previous sound (Shift + [)">‹</button><select id="snd" aria-label="Sound">${L2MV.ORDER.map(id => `<option value="${id}" title="${esc(L2MV.title(id))}">${L2MV.label(id)}</option>`).join("")}</select><button class="mini" id="sndnext" aria-label="Next sound (Shift + ])" title="next sound (Shift + ])">›</button></span>
-  <span class="popwrap" id="shapewrap"><button class="mini shapebtn" id="shapebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shapepop" title="shape the preview sound: Decay, Tone, Tune, Drive (the .mid doesn't change)">Shape ▾</button>
+  <span class="popwrap" id="shapewrap"><button class="mini shapebtn" id="shapebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shapepop">Shape ▾</button>
     <div class="pop shapepop" id="shapepop" role="dialog" aria-labelledby="shapeh" hidden><h4 id="shapeh"></h4><div class="sub">the preview only: the .mid doesn't change</div>
-      <div class="k4">${Object.keys(L2MV.CTL).map(SHAPE_KNOB).join("")}</div>
-      <div class="hearl" id="hearl">Hear a lane</div><div class="lanes" role="group" aria-labelledby="hearl">${SLOTS.map(s => `<button class="mini" data-hear="${s}">${NAME[s]}</button>`).join("")}</div>
-      <div class="foot"><span id="shapest"></span><button class="mini" id="shapereset">Reset</button></div></div></span></div>`;
+      <div class="pbody"><div class="lpick" id="shapepick" role="radiogroup" aria-orientation="vertical" aria-label="What the faders shape: Global or one lane">
+        ${SHAPE_RADIO("set", "glob")}<div class="hr"></div>${SHAPE_PICK.slice(1).map(s => (s === "perc" ? `<div class="rule"></div>` : "") + SHAPE_RADIO(s, "")).join("")}</div>
+        <div class="k4">${Object.keys(L2MV.CTL).map(SHAPE_KNOB).join("")}</div></div>
+      <div class="foot"><span id="shapest"></span><span class="btns"><button class="mini" id="shapelanes" title="every lane of this set back to Global" hidden>Reset lanes</button><button class="mini" id="shapereset">Reset Global</button></span></div></div></span></div>`;
 const sndCtl = () => L2MV.ctlOf(G.sndctl, G.snd);
+const laneCtl = s => L2MV.laneOf(G.lanectl, G.snd, s);
+const lanesEd = () => SLOTS.filter(s => !L2MV.isCentre(laneCtl(s)));
+const shapeLane = () => SLOTS.includes(G.shapePick) ? G.shapePick : null;
+function fmtLane(k, v) {
+  if (k !== "dec") return L2MV.CTL[k].fmt(v);
+  return "× " + (4 ** (v / 100)).toFixed(2).replace(/\.?0+$/, "");
+}
+function laneSay(k, s) {
+  const c = sndCtl(), l = laneCtl(s), F = L2MV.CTL[k].fmt;
+  if (k === "drive") return l.drive ? `then Global's ${F(c.drive)}` : `off (Global ${F(c.drive)})`;
+  return `plays ${F(c[k] + l[k])} (Global ${F(c[k])})`;
+}
+function globalSay(k) {
+  const ch = SLOTS.filter(s => laneCtl(s)[k] !== 0).map(s => `${NAME[s]} ${fmtLane(k, laneCtl(s)[k])}`);
+  return ch.length ? `lanes: ${ch.length > 2 ? `${ch.slice(0, 2).join(", ")} + ${ch.length - 2}` : ch.join(", ")}` : L2MV.CTL[k].say;
+}
 function syncSound() {
-  const clicks = G.snd === "clicks", c = sndCtl(), ed = !clicks && !L2MV.isCentre(c);
-  if (eng) { eng.set = G.snd; eng.c = c; eng.apply(); }
+  const clicks = G.snd === "clicks", c = sndCtl(), led = lanesEd(), ged = !L2MV.isCentre(c), ed = !clicks && (ged || led.length > 0);
+  if (eng) { eng.set = G.snd; eng.c = c; eng.lc = G.lanectl[G.snd] || {}; eng.apply(); }
   const sel = $("snd"); if (!sel) return;
   sel.value = G.snd; sel.title = L2MV.title(G.snd);
+  const what = [ged ? "Global" : "", led.length ? `${led.length} lane${led.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" + ");
   const b = $("shapebtn"); b.disabled = clicks; b.classList.toggle("edited", ed);
-  b.title = clicks ? "Clicks has no shape" : `shape the preview sound: Decay, Tone, Tune, Drive (the .mid doesn't change)${ed ? "; changed for this set" : ""}`;
+  b.title = clicks ? "Clicks has no shape" : `shape the preview sound: Decay, Tone, Tune, Drive, for every lane (Global) or one (the .mid doesn't change)${ed ? `; changed for this set: ${what}` : ""}`;
   $("shapeh").textContent = `${L2MV.label(G.snd)} · shape the preview sound`;
-  for (const k of Object.keys(L2MV.CTL)) { const el = $("shp-" + k); el.value = c[k]; el.setAttribute("aria-valuetext", L2MV.CTL[k].fmt(c[k])); $("shpv-" + k).textContent = L2MV.CTL[k].fmt(c[k]); }
-  $("shapest").textContent = ed ? "changed from the design · kept for this set in this browser" : "as designed";
-  $("shapereset").disabled = !ed;
+  const lane = shapeLane(), l = lane && laneCtl(lane);
+  for (const el of document.querySelectorAll("#shapepick [data-pick]")) {
+    const q = el.dataset.pick, on = q === G.shapePick, e = q === "set" ? ged : led.includes(q);
+    el.setAttribute("aria-checked", String(on)); el.tabIndex = on ? 0 : -1; el.classList.toggle("edited", e);
+    el.title = (q === "set" ? "every lane at once, kept per sound set" : `${NAME[q]}'s own Decay, Tone, Tune, Drive, on top of Global's (a click plays one hit)`) + (e ? "; changed" : "");
+  }
+  for (const k of Object.keys(L2MV.CTL)) {
+    const v = lane ? l[k] : c[k], txt = lane ? fmtLane(k, v) : L2MV.CTL[k].fmt(v), el = $("shp-" + k), say = $("shps-" + k);
+    el.value = v; el.setAttribute("aria-valuetext", txt); el.setAttribute("aria-label", `${lane ? NAME[lane] : "Global"} ${L2MV.CTL[k].name}`);
+    $("shpv-" + k).textContent = txt;
+    say.textContent = lane ? laneSay(k, lane) : globalSay(k); say.title = say.textContent; say.classList.toggle("eff", !!lane && v !== 0);
+  }
+  $("shapest").textContent = lane ? (led.includes(lane) ? `${NAME[lane]}: changed · kept for ${L2MV.label(G.snd)}` : `${NAME[lane]}: plays Global's Shape`)
+    : ed ? `changed: ${what} · kept for ${L2MV.label(G.snd)} in this browser` : "as designed";
+  const r = $("shapereset");
+  r.textContent = lane ? `Reset ${NAME[lane]}` : "Reset Global"; r.disabled = lane ? !led.includes(lane) : !ged;
+  r.title = lane ? `${NAME[lane]} back to Global` : "Global's four back to the design (the lanes keep theirs)";
+  $("shapelanes").hidden = !!lane || !led.length;
 }
 function setSound(id, refocus) {
   G.snd = L2MV.readSound(id); store.set("l2m.sound", G.snd);
@@ -88,16 +125,40 @@ function setSound(id, refocus) {
 }
 function stepSound(d, refocus) { const o = L2MV.ORDER, j = o.indexOf(G.snd); setSound(o[((j + d) % o.length + o.length) % o.length], refocus); }
 function setCtl(k, v) {
-  const c = { ...sndCtl(), [k]: L2MV.clampCtl(k, v) };
-  if (L2MV.isCentre(c)) delete G.sndctl[G.snd]; else G.sndctl[G.snd] = c;
-  store.set("l2m.soundctl", JSON.stringify(G.sndctl)); syncSound();
+  v = L2MV.clampCtl(k, v);
+  const lane = shapeLane();
+  if (lane) {
+    const s = (G.lanectl[G.snd] = G.lanectl[G.snd] || {}), c = { ...laneCtl(lane), [k]: v };
+    if (L2MV.isCentre(c)) delete s[lane]; else s[lane] = c;
+    if (!Object.keys(s).length) delete G.lanectl[G.snd];
+    store.set("l2m.lanectl", JSON.stringify(G.lanectl));
+  } else {
+    const c = { ...sndCtl(), [k]: v };
+    if (L2MV.isCentre(c)) delete G.sndctl[G.snd]; else G.sndctl[G.snd] = c;
+    store.set("l2m.soundctl", JSON.stringify(G.sndctl));
+  }
+  syncSound();
+}
+function resetShape(what) {
+  if (what === "set") { delete G.sndctl[G.snd]; store.set("l2m.soundctl", JSON.stringify(G.sndctl)); }
+  else {
+    if (what === "lanes") delete G.lanectl[G.snd];
+    else if (G.lanectl[G.snd]) { delete G.lanectl[G.snd][what]; if (!Object.keys(G.lanectl[G.snd]).length) delete G.lanectl[G.snd]; }
+    store.set("l2m.lanectl", JSON.stringify(G.lanectl));
+  }
+  syncSound(); $("shp-dec").focus();
+}
+function setPick(p, hear) {
+  G.shapePick = SHAPE_PICK.includes(p) ? p : "set"; syncSound();
+  const el = document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`); if (el) el.focus();
+  if (hear && shapeLane()) hearLane(G.shapePick);
 }
 function setShape(open, refocus = true) {
   const pop = $("shapepop"), btn = $("shapebtn"); if (!pop || !btn) { G.shapeOpen = false; return; }
   if (open && G.snd === "clicks") open = false;
   G.shapeOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
   if (open) pop.classList.toggle("flip", btn.getBoundingClientRect().left + pop.offsetWidth > document.documentElement.clientWidth - 16);
-  if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) $("shp-dec").focus(); }
+  if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`).focus(); }
   else if (refocus) btn.focus();
 }
 function hearLane(s) { audioReady(); voice(s, ctx.currentTime + .02, 110); }
@@ -106,17 +167,30 @@ function wireSound() {
   sel.onchange = () => setSound(sel.value, "snd");
   $("sndprev").onclick = () => stepSound(-1, "sndprev"); $("sndnext").onclick = () => stepSound(1, "sndnext");
   $("shapebtn").onclick = () => setShape(!G.shapeOpen);
-  $("shapereset").onclick = () => { delete G.sndctl[G.snd]; store.set("l2m.soundctl", JSON.stringify(G.sndctl)); syncSound(); $("shp-dec").focus(); };
-  document.querySelectorAll("#shapepop [data-hear]").forEach(b => b.onclick = () => hearLane(b.dataset.hear));
+  $("shapereset").onclick = () => resetShape(shapeLane() || "set");
+  $("shapelanes").onclick = () => resetShape("lanes");
+  document.querySelectorAll("#shapepick [data-pick]").forEach(b => {
+    b.onclick = () => setPick(b.dataset.pick, true);
+    b.onkeydown = e => {
+      const o = SHAPE_PICK, j = o.indexOf(G.shapePick);
+      const to = { ArrowUp: j - 1, ArrowLeft: j - 1, ArrowDown: j + 1, ArrowRight: j + 1, Home: 0, End: o.length - 1 }[e.key];
+      if (to === undefined || e.altKey || e.metaKey || e.ctrlKey) return;
+      e.preventDefault(); setPick(o[(to + o.length) % o.length], false);
+    };
+  });
+  const KEYS = ["ArrowLeft", "ArrowDown", "ArrowRight", "ArrowUp", "PageDown", "PageUp", "Home", "End"];
+  const hearLet = () => { const lane = shapeLane(); if (lane && !G.playing) hearLane(lane); };
   document.querySelectorAll("#shapepop [data-ctl]").forEach(el => {
     const k = el.dataset.ctl, c = L2MV.CTL[k];
     el.oninput = () => setCtl(k, +el.value);
+    el.onchange = hearLet;
     el.onkeydown = e => {
-      const v = sndCtl()[k], st = e.shiftKey ? 5 : 1;
+      const lane = shapeLane(), v = lane ? laneCtl(lane)[k] : sndCtl()[k], st = e.shiftKey ? 5 : 1;
       const to = { ArrowLeft: v - st, ArrowDown: v - st, ArrowRight: v + st, ArrowUp: v + st, PageDown: v - c.page, PageUp: v + c.page, Home: c.min, End: c.max }[e.key];
       if (to === undefined) return;
       e.preventDefault(); setCtl(k, to);
     };
+    el.onkeyup = e => { if (KEYS.includes(e.key)) hearLet(); };
   });
   syncSound();
   if (G.shapeOpen) setShape(true, false);
@@ -1085,7 +1159,7 @@ G.vloop = 80; G.vmidi = 70; G.start = "bar1";
 let noiseBuf;
 const gmNote = s => ((/^GM/.test(G.kit) && G.kits[G.kit]) || G.kits.GM || {})[s];
 function engReady() {
-  if (!eng) { eng = L2MV.engine(ctx); eng.set = G.snd; eng.c = sndCtl(); eng.setVol(G.vmidi / 100); eng.apply(); }
+  if (!eng) { eng = L2MV.engine(ctx); eng.set = G.snd; eng.c = sndCtl(); eng.lc = G.lanectl[G.snd] || {}; eng.setVol(G.vmidi / 100); eng.apply(); }
   return eng;
 }
 function voice(s, t, vel) { engReady().hit(s, t, vel, G.snd === "gm" ? gmNote(s) : undefined); }

@@ -118,9 +118,25 @@ const L2MV = (() => {
   }
   const isCentre = c => Object.keys(CENTRE).every(k => (c[k] || 0) === CENTRE[k]);
   const ctlOf = (all, id) => ({ ...CENTRE, ...((all && all[id]) || {}) });
+  function readLanes(text) {
+    let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+    const out = {};
+    if (!j || typeof j !== "object" || Array.isArray(j)) return out;
+    for (const id of Object.keys(SETS)) {
+      const s = j[id]; if (!s || typeof s !== "object" || Array.isArray(s)) continue;
+      for (const lane of LANES) {
+        const c = s[lane]; if (!c || typeof c !== "object" || Array.isArray(c)) continue;
+        const v = {}; for (const k of Object.keys(CENTRE)) v[k] = k in c ? clampCtl(k, c[k]) : CENTRE[k];
+        if (!isCentre(v)) (out[id] = out[id] || {})[lane] = v;
+      }
+    }
+    return out;
+  }
+  const laneOf = (all, id, lane) => ({ ...CENTRE, ...((all && all[id] && all[id][lane]) || {}) });
+  const effOf = (c, l) => ({ dec: c.dec + l.dec, tone: c.tone + l.tone, tune: c.tune + l.tune, drive: [l.drive, c.drive] });
   const partsOf = (id, lane, note) => { const s = SETS[id]; return s.byNote ? s.n[note] || s.n[note == null ? GM_LANE[lane] : 38] : s.v[lane]; };
-  function tailOf(id, lane, c, note) {
-    const dec = 4 ** ((c || CENTRE).dec / 100);
+  function tailOf(id, lane, c, note, l) {
+    const dec = 4 ** (((c || CENTRE).dec + ((l || CENTRE).dec || 0)) / 100);
     let end = 0;
     for (const p of partsOf(id, lane, note)) for (const dt of p.at || [0]) end = Math.max(end, dt + (p.st != null ? p.st : p.d * dec));
     return end;
@@ -148,14 +164,31 @@ const L2MV = (() => {
       const s = oc.createBufferSource(), l = oc.createDynamicsCompressor(); limSet(l); s.buffer = b; s.connect(l); l.connect(oc.destination); s.start(0);
       E.latReady = oc.startRendering().then(r => { const d = r.getChannelData(0); let k = 0; for (let i = 1; i < d.length; i++) if (Math.abs(d[i]) > Math.abs(d[k])) k = i; E.lat = k / sr; return E.lat; }).catch(() => 0);
     }
+    const drive = (ws, mk, d) => {
+      if (d <= 0) { ws.curve = null; ws.oversample = "none"; mk.gain.value = 1; return; }
+      const k = 1 + 9 * d / 100, n = 2048, cv = new Float32Array(n), t = Math.tanh(k);
+      for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; cv[i] = Math.tanh(k * x) / t; }
+      ws.curve = cv; ws.oversample = "2x"; mk.gain.value = (t / k) ** .6;
+    };
+    E.lc = {};
+    E.pre = ctx.createGain(); E.preTo = null;
+    E.strip = {};
+    for (const lane of LANES) {
+      const S = { in: ctx.createGain(), sh: ctx.createBiquadFilter(), ws: ctx.createWaveShaper(), mk: ctx.createGain(), d: -1 };
+      S.sh.type = "highshelf"; S.sh.frequency.value = 3500; S.sh.gain.value = 0;
+      S.in.connect(S.sh); S.sh.connect(S.ws); S.ws.connect(S.mk); S.mk.connect(E.pre);
+      E.strip[lane] = S;
+    }
+    E.route = () => { const to = E.bus(E.set); if (to !== E.preTo) { if (E.preTo) E.pre.disconnect(); E.pre.connect(to); E.preTo = to; } };
     E.apply = () => {
-      const c = E.c, k = 1 + 9 * c.drive / 100;
+      const c = E.c;
       E.shelf.gain.value = 6 * c.tone / 100;
-      if (c.drive <= 0) { E.shaper.curve = null; E.shaper.oversample = "none"; E.makeup.gain.value = 1; }
-      else {
-        const n = 2048, cv = new Float32Array(n), t = Math.tanh(k);
-        for (let i = 0; i < n; i++) { const x = i / (n - 1) * 2 - 1; cv[i] = Math.tanh(k * x) / t; }
-        E.shaper.curve = cv; E.shaper.oversample = "2x"; E.makeup.gain.value = (t / k) ** .6;
+      drive(E.shaper, E.makeup, c.drive);
+      E.route();
+      for (const lane of LANES) {
+        const S = E.strip[lane], l = { ...CENTRE, ...(E.lc[lane] || {}) };
+        S.sh.gain.value = 6 * l.tone / 100;
+        if (S.d !== l.drive) { S.d = l.drive; drive(S.ws, S.mk, l.drive); }
       }
       E.out.gain.value = E.vol;
     };
@@ -176,9 +209,10 @@ const L2MV = (() => {
         const g = ctx.createGain(), o = ctx.createOscillator(); g.connect(E.makeup); o.frequency.value = CLICK[lane] || 440; o.connect(g);
         g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + .03); o.start(t); o.stop(t + .08); return;
       }
-      const s = SETS[id], c = E.c, dec = 4 ** (c.dec / 100), toneM = 2 ** (c.tone / 100), fmax = Math.min(18000, sr / 2 - 100);
+      const s = SETS[id], c = effOf(E.c, { ...CENTRE, ...(E.lc[lane] || {}) }), dec = 4 ** (c.dec / 100), toneM = 2 ** (c.tone / 100), fmax = Math.min(18000, sr / 2 - 100);
       let tuneR = 2 ** (c.tune / 12); if (s.bus && s.bus.wob) tuneR *= 1 + (Math.random() - .5) * s.bus.wob;
-      const hg = ctx.createGain(); hg.connect(E.bus(id));
+      E.route();
+      const hg = ctx.createGain(); hg.connect(E.strip[lane] ? E.strip[lane].in : E.bus(id));
       if (E.choke) for (const [from, prev] of Object.entries(E.last)) {
         const by = CHOKE[from] || [from];
         if (by.includes(lane) && prev.end > t && prev.t < t) {
@@ -221,5 +255,5 @@ const L2MV = (() => {
     E.apply();
     return E;
   }
-  return { LANES, GMV, GM_LANE, SETS, ORDER, CLICK, CTL, CENTRE, CHOKE, label, title, clampCtl, readSound, readCtl, isCentre, ctlOf, partsOf, tailOf, engine };
+  return { LANES, GMV, GM_LANE, SETS, ORDER, CLICK, CTL, CENTRE, CHOKE, label, title, clampCtl, readSound, readCtl, readLanes, laneOf, effOf, isCentre, ctlOf, partsOf, tailOf, engine };
 })();
