@@ -116,7 +116,8 @@ const L2MV = (() => {
     }
     return out;
   }
-  const isCentre = c => Object.keys(CENTRE).every(k => (c[k] || 0) === CENTRE[k]);
+  const isCentre = c => Object.keys(CENTRE).every(k => (c[k] || 0) === CENTRE[k]) && !c.lvl;
+  const clampLvl = v => { v = Math.round(2 * Number(v)) / 2; return Number.isFinite(v) ? Math.max(-12, Math.min(12, v)) : 0; };
   const ctlOf = (all, id) => ({ ...CENTRE, ...((all && all[id]) || {}) });
   function readLanes(text) {
     let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
@@ -127,13 +128,38 @@ const L2MV = (() => {
       for (const lane of LANES) {
         const c = s[lane]; if (!c || typeof c !== "object" || Array.isArray(c)) continue;
         const v = {}; for (const k of Object.keys(CENTRE)) v[k] = k in c ? clampCtl(k, c[k]) : CENTRE[k];
+        if ("lvl" in c && clampLvl(c.lvl)) v.lvl = clampLvl(c.lvl);
         if (!isCentre(v)) (out[id] = out[id] || {})[lane] = v;
       }
     }
     return out;
   }
   const laneOf = (all, id, lane) => ({ ...CENTRE, ...((all && all[id] && all[id][lane]) || {}) });
-  const effOf = (c, l) => ({ dec: c.dec + l.dec, tone: c.tone + l.tone, tune: c.tune + l.tune, drive: [l.drive, c.drive] });
+  const effOf = (c, l) => ({ dec: c.dec + l.dec, tone: c.tone + l.tone, tune: c.tune + l.tune, drive: [l.drive, c.drive], ...(l.lvl ? { lvl: l.lvl } : {}) });
+  const SPACE = { min: -36, max: -6, sizes: [.6, .9, 1.3], size: .9 };
+  const clampSize = v => { v = Number(v); return Number.isFinite(v) && v > 0 ? SPACE.sizes.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a) : SPACE.size; };
+  function readSpace(text) {
+    let j = null; try { j = JSON.parse(text); } catch (e) { j = null; }
+    const out = {};
+    if (!j || typeof j !== "object" || Array.isArray(j)) return out;
+    for (const id of Object.keys(SETS)) {
+      const c = j[id]; if (!c || typeof c !== "object" || Array.isArray(c) || c.amt == null || c.amt === "") continue;
+      const a = Math.round(Number(c.amt)); if (!Number.isFinite(a)) continue;
+      out[id] = { amt: Math.max(SPACE.min, Math.min(SPACE.max, a)), size: clampSize(c.size) };
+    }
+    return out;
+  }
+  const IRS = {};
+  function roomIR(ctx, size) {
+    const sr = ctx.sampleRate, key = sr + ":" + size; if (IRS[key]) return IRS[key];
+    const pre = Math.round(.01 * sr), n = pre + Math.round(Math.min(3, size * 1.1) * sr), b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
+    let s = 987654321, y = 0, e = 0;
+    for (let i = pre; i < n; i++) { const t = (i - pre) / sr; s = (s * 1103515245 + 12345) >>> 0; const x = (s / 2 ** 32) * 2 - 1;
+      const a = .85 - .6 * Math.min(1, t / size); y += a * (x - y);
+      d[i] = y * 10 ** (-3 * t / size) * Math.min(1, t / .003); e += d[i] * d[i]; }
+    const g = 1 / Math.sqrt(e || 1); for (let i = 0; i < n; i++) d[i] *= g;
+    return (IRS[key] = b);
+  }
   const partsOf = (id, lane, note) => { const s = SETS[id]; return s.byNote ? s.n[note] || s.n[note == null ? GM_LANE[lane] : 38] : s.v[lane]; };
   function tailOf(id, lane, c, note, l) {
     const dec = 4 ** (((c || CENTRE).dec + ((l || CENTRE).dec || 0)) / 100);
@@ -180,6 +206,17 @@ const L2MV = (() => {
       E.strip[lane] = S;
     }
     E.route = () => { const to = E.bus(E.set); if (to !== E.preTo) { if (E.preTo) E.pre.disconnect(); E.pre.connect(to); E.preTo = to; } };
+    E.space = null; E.spOn = false; E.convs = {}; E.spTo = null;
+    const space = () => {
+      const sp = E.space, on = !!(sp && sp.amt > -60 && sp.size > 0 && SETS[E.set]);
+      if (!on) { if (E.spOn) { E.makeup.disconnect(E.spSend); E.spOn = false; } return; }
+      if (!E.spSend) E.spSend = ctx.createGain();
+      let cv = E.convs[sp.size];
+      if (!cv) { cv = E.convs[sp.size] = ctx.createConvolver(); cv.normalize = false; cv.buffer = roomIR(ctx, sp.size); cv.connect(E.lim); }
+      if (E.spTo !== cv) { if (E.spTo) E.spSend.disconnect(E.spTo); E.spSend.connect(cv); E.spTo = cv; }
+      E.spSend.gain.value = 10 ** (sp.amt / 20);
+      if (!E.spOn) { E.makeup.connect(E.spSend); E.spOn = true; }
+    };
     E.apply = () => {
       const c = E.c;
       E.shelf.gain.value = 6 * c.tone / 100;
@@ -190,6 +227,7 @@ const L2MV = (() => {
         S.sh.gain.value = 6 * l.tone / 100;
         if (S.d !== l.drive) { S.d = l.drive; drive(S.ws, S.mk, l.drive); }
       }
+      space();
       E.out.gain.value = E.vol;
     };
     E.setVol = v => { E.vol = v; E.out.gain.value = v; };
@@ -204,7 +242,7 @@ const L2MV = (() => {
     };
     E.hit = (lane, t, vel = 100, note) => {
       t = Math.max(t - E.lat, ctx.currentTime);
-      const v = (vel / 127) ** 2, id = E.set;
+      const lv = (E.lc[lane] || {}).lvl, v = lv ? (vel / 127) ** 2 * 10 ** (lv / 20) : (vel / 127) ** 2, id = E.set;
       if (id === "clicks" || !SETS[id]) {
         const g = ctx.createGain(), o = ctx.createOscillator(); g.connect(E.makeup); o.frequency.value = CLICK[lane] || 440; o.connect(g);
         g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.001, t + .03); o.start(t); o.stop(t + .08); return;
@@ -255,5 +293,5 @@ const L2MV = (() => {
     E.apply();
     return E;
   }
-  return { LANES, GMV, GM_LANE, SETS, ORDER, CLICK, CTL, CENTRE, CHOKE, label, title, clampCtl, readSound, readCtl, readLanes, laneOf, effOf, isCentre, ctlOf, partsOf, tailOf, engine };
+  return { LANES, GMV, GM_LANE, SETS, ORDER, CLICK, CTL, CENTRE, CHOKE, SPACE, label, title, clampCtl, clampLvl, readSound, readCtl, readLanes, readSpace, laneOf, effOf, isCentre, ctlOf, partsOf, tailOf, roomIR, engine };
 })();

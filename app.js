@@ -42,7 +42,8 @@ function newState(a) {
 }
 
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
-                set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } } };
+                set(k, v) { try { localStorage.setItem(k, v); } catch (e) { } },
+                del(k) { try { localStorage.removeItem(k); } catch (e) { } } };
 G.more = store.get("l2m.more") === "1";
 G.squares = store.get("l2m.squares") === "grey" ? "grey" : "color";
 document.body.classList.toggle("sq-color", G.squares === "color");
@@ -58,21 +59,34 @@ function setSquares(v) {
 G.snd = L2MV.readSound(store.get("l2m.sound"));
 G.sndctl = L2MV.readCtl(store.get("l2m.soundctl"));
 G.lanectl = L2MV.readLanes(store.get("l2m.lanectl"));
+G.spacectl = L2MV.readSpace(store.get("l2m.spacectl"));
+G.matchnew = store.get("l2m.matchnew") === "1";
+G.undo = null;
+G.msay = null;
+G.matching = null;
 G.shapePick = "set";
 G.shapeOpen = false;
 const SHAPE_PICK = ["set", ...[...SLOTS].reverse()];
 const SHAPE_KNOB = k => { const c = L2MV.CTL[k];
   return `<div class="knob"><div class="top"><label for="shp-${k}">${c.name}</label><span class="val" id="shpv-${k}"></span></div>
     <div class="rng"><input type="range" id="shp-${k}" data-ctl="${k}" min="${c.min}" max="${c.max}" step="1">${c.min < 0 ? `<span class="tick" style="left:${-c.min / (c.max - c.min) * 100}%"></span>` : ""}</div><div class="say" id="shps-${k}">${c.say}</div></div>`; };
+const SPACE_OFF = L2MV.SPACE.min - 1;
+const SPACE_KNOB = `<div class="knob spknob" id="spknob"><div class="top"><label for="shp-space">Space</label><span class="val" id="shpv-space"></span></div>
+    <div class="rng"><input type="range" id="shp-space" min="${SPACE_OFF}" max="${L2MV.SPACE.max}" step="1"><span class="tick off" style="left:${1 / (L2MV.SPACE.max - SPACE_OFF) * 100}%"></span></div><div class="say" id="shps-space"></div></div>`;
 const SHAPE_RADIO = (p, cls) => `<button class="mini ${cls}" role="radio" data-pick="${p}" aria-checked="false" tabindex="-1" aria-label="${p === "set" ? "Global" : NAME[p]}">${p === "set" ? "Global" : NAME[p]}</button>`;
 const SOUND = `<div class="tgrp" id="sndgrp"><span id="sndl">Sound</span><span class="kitc sndc" role="group" aria-labelledby="sndl"><button class="mini" id="sndprev" aria-label="Previous sound (Shift + [)" title="previous sound (Shift + [)">‹</button><select id="snd" aria-label="Sound">${L2MV.ORDER.map(id => `<option value="${id}" title="${esc(L2MV.title(id))}">${L2MV.label(id)}</option>`).join("")}</select><button class="mini" id="sndnext" aria-label="Next sound (Shift + ])" title="next sound (Shift + ])">›</button></span>
   <span class="popwrap" id="shapewrap"><button class="mini shapebtn" id="shapebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shapepop">Shape ▾</button>
     <div class="pop shapepop" id="shapepop" role="dialog" aria-labelledby="shapeh" hidden><h4 id="shapeh"></h4><div class="sub">the preview only: the .mid doesn't change</div>
+      <div class="mrow"><button class="mini" id="matchbtn">Match the loop</button><button class="mini" id="matchundo" title="put back what the match changed in this set" hidden>Undo match</button><span class="msay" id="matchsay" role="status"></span></div>
+      <div class="mhint" id="matchhint" hidden></div>
       <div class="pbody"><div class="lpick" id="shapepick" role="radiogroup" aria-orientation="vertical" aria-label="What the faders shape: Global or one lane">
         ${SHAPE_RADIO("set", "glob")}<div class="hr"></div>${SHAPE_PICK.slice(1).map(s => (s === "perc" ? `<div class="rule"></div>` : "") + SHAPE_RADIO(s, "")).join("")}</div>
-        <div class="k4">${Object.keys(L2MV.CTL).map(SHAPE_KNOB).join("")}</div></div>
-      <div class="foot"><span id="shapest"></span><span class="btns"><button class="mini" id="shapelanes" title="every lane of this set back to Global" hidden>Reset lanes</button><button class="mini" id="shapereset">Reset Global</button></span></div></div></span></div>`;
+        <div class="k4">${Object.keys(L2MV.CTL).map(SHAPE_KNOB).join("")}${SPACE_KNOB}</div></div>
+      <div class="foot"><span id="shapest"></span><span class="btns"><button class="mini" id="shapelanes" title="every lane of this set back to Global" hidden>Reset lanes</button><button class="mini" id="shapereset">Reset Global</button></span></div>
+      <div class="foot2"><label title="when a dropped loop opens selected, match it as the button does (your kit stays when it doesn't pass)"><input type="checkbox" id="matchnew"> Match each new loop</label></div></div></span></div>`;
 const sndCtl = () => L2MV.ctlOf(G.sndctl, G.snd);
+const spaceOf = id => (id !== "clicks" && G.spacectl[id]) || null;
+const fmtDb = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v) + " dB";
 const laneCtl = s => L2MV.laneOf(G.lanectl, G.snd, s);
 const lanesEd = () => SLOTS.filter(s => !L2MV.isCentre(laneCtl(s)));
 const shapeLane = () => SLOTS.includes(G.shapePick) ? G.shapePick : null;
@@ -90,8 +104,8 @@ function globalSay(k) {
   return ch.length ? `lanes: ${ch.length > 2 ? `${ch.slice(0, 2).join(", ")} + ${ch.length - 2}` : ch.join(", ")}` : L2MV.CTL[k].say;
 }
 function syncSound() {
-  const clicks = G.snd === "clicks", c = sndCtl(), led = lanesEd(), ged = !L2MV.isCentre(c), ed = !clicks && (ged || led.length > 0);
-  if (eng) { eng.set = G.snd; eng.c = c; eng.lc = G.lanectl[G.snd] || {}; eng.apply(); }
+  const clicks = G.snd === "clicks", c = sndCtl(), sp = spaceOf(G.snd), led = lanesEd(), ged = !L2MV.isCentre(c) || !!sp, ed = !clicks && (ged || led.length > 0);
+  if (eng) { eng.set = G.snd; eng.c = c; eng.lc = G.lanectl[G.snd] || {}; eng.space = sp; eng.apply(); }
   const sel = $("snd"); if (!sel) return;
   sel.value = G.snd; sel.title = L2MV.title(G.snd);
   const what = [ged ? "Global" : "", led.length ? `${led.length} lane${led.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" + ");
@@ -110,12 +124,19 @@ function syncSound() {
     $("shpv-" + k).textContent = txt;
     say.textContent = lane ? laneSay(k, lane) : globalSay(k); say.title = say.textContent; say.classList.toggle("eff", !!lane && v !== 0);
   }
-  $("shapest").textContent = lane ? (led.includes(lane) ? `${NAME[lane]}: changed · kept for ${L2MV.label(G.snd)}` : `${NAME[lane]}: plays Global's Shape`)
+  { const el = $("shp-space"), txt = sp ? fmtDb(sp.amt) : "Off";
+    $("spknob").hidden = !!lane; el.value = sp ? sp.amt : SPACE_OFF;
+    el.setAttribute("aria-valuetext", sp ? `${txt}, a ${sp.size} s room` : "Off"); el.setAttribute("aria-label", "Global Space");
+    $("shpv-space").textContent = txt;
+    const say = $("shps-space"); say.textContent = sp ? `a ${sp.size} s room, wet against dry` : "dry: no room on the drums"; say.title = say.textContent; }
+  const lv = l && l.lvl ? ` · level ${fmtDb(l.lvl)} from the match` : "";
+  $("shapest").textContent = lane ? (led.includes(lane) ? `${NAME[lane]}: changed${lv} · kept for ${L2MV.label(G.snd)}` : `${NAME[lane]}: plays Global's Shape`)
     : ed ? `changed: ${what} · kept for ${L2MV.label(G.snd)} in this browser` : "as designed";
   const r = $("shapereset");
   r.textContent = lane ? `Reset ${NAME[lane]}` : "Reset Global"; r.disabled = lane ? !led.includes(lane) : !ged;
-  r.title = lane ? `${NAME[lane]} back to Global` : "Global's four back to the design (the lanes keep theirs)";
+  r.title = lane ? `${NAME[lane]} back to Global` : "Global's four and Space back to the design (the lanes keep theirs)";
   $("shapelanes").hidden = !!lane || !led.length;
+  syncMatch();
 }
 function setSound(id, refocus) {
   G.snd = L2MV.readSound(id); store.set("l2m.sound", G.snd);
@@ -125,7 +146,7 @@ function setSound(id, refocus) {
 }
 function stepSound(d, refocus) { const o = L2MV.ORDER, j = o.indexOf(G.snd); setSound(o[((j + d) % o.length + o.length) % o.length], refocus); }
 function setCtl(k, v) {
-  v = L2MV.clampCtl(k, v);
+  v = L2MV.clampCtl(k, v); dropUndo();
   const lane = shapeLane();
   if (lane) {
     const s = (G.lanectl[G.snd] = G.lanectl[G.snd] || {}), c = { ...laneCtl(lane), [k]: v };
@@ -140,7 +161,8 @@ function setCtl(k, v) {
   syncSound();
 }
 function resetShape(what) {
-  if (what === "set") { delete G.sndctl[G.snd]; store.set("l2m.soundctl", JSON.stringify(G.sndctl)); }
+  dropUndo();
+  if (what === "set") { delete G.sndctl[G.snd]; store.set("l2m.soundctl", JSON.stringify(G.sndctl)); setSpaceCtl(G.snd, null); }
   else {
     if (what === "lanes") delete G.lanectl[G.snd];
     else if (G.lanectl[G.snd]) { delete G.lanectl[G.snd][what]; if (!Object.keys(G.lanectl[G.snd]).length) delete G.lanectl[G.snd]; }
@@ -164,7 +186,7 @@ function setShape(open, refocus = true) {
     const r = pop.getBoundingClientRect(), dx = r.left < 16 ? 16 - r.left : Math.min(0, vw - 16 - r.right);
     if (dx) { pop.style.left = `${r.left + dx - $("shapewrap").getBoundingClientRect().left}px`; pop.style.right = "auto"; }
   }
-  if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`).focus(); }
+  if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`).focus(); hintPass(G.sel, G.snd); }
   else if (refocus) btn.focus();
 }
 function hearLane(s) { audioReady(); voice(s, ctx.currentTime + .02, 110); }
@@ -175,6 +197,18 @@ function wireSound() {
   $("shapebtn").onclick = () => setShape(!G.shapeOpen);
   $("shapereset").onclick = () => resetShape(shapeLane() || "set");
   $("shapelanes").onclick = () => resetShape("lanes");
+  $("matchbtn").onclick = () => runMatch(G.sel, G.snd);
+  $("matchundo").onclick = undoMatch;
+  $("matchnew").checked = G.matchnew;
+  $("matchnew").onchange = e => { G.matchnew = e.target.checked; if (G.matchnew) store.set("l2m.matchnew", "1"); else store.del("l2m.matchnew"); };
+  { const el = $("shp-space"), SP = L2MV.SPACE;
+    el.oninput = () => setSpace(+el.value);
+    el.onkeydown = e => {
+      const sp = spaceOf(G.snd), v = sp ? sp.amt : SPACE_OFF, st = e.shiftKey ? 5 : 1;
+      const to = { ArrowLeft: v - st, ArrowDown: v - st, ArrowRight: v + st, ArrowUp: v + st, PageDown: v - 6, PageUp: v + 6, Home: SPACE_OFF, End: SP.max }[e.key];
+      if (to === undefined) return;
+      e.preventDefault(); setSpace(Math.max(SPACE_OFF, Math.min(SP.max, to)));
+    }; }
   document.querySelectorAll("#shapepick [data-pick]").forEach(b => {
     b.onclick = () => setPick(b.dataset.pick, true);
     b.onkeydown = e => {
@@ -200,6 +234,113 @@ function wireSound() {
   });
   syncSound();
   if (G.shapeOpen) setShape(true, false);
+}
+function setSpaceCtl(id, sp) {
+  if (sp) G.spacectl[id] = sp; else delete G.spacectl[id];
+  G.spacectl = L2MV.readSpace(JSON.stringify(G.spacectl));
+  store.set("l2m.spacectl", JSON.stringify(G.spacectl));
+}
+function setSpace(v) {
+  dropUndo();
+  const sp = spaceOf(G.snd);
+  setSpaceCtl(G.snd, v <= SPACE_OFF ? null : { amt: v, size: sp ? sp.size : L2MV.SPACE.size });
+  syncSound();
+}
+function dropUndo() { if (G.undo || G.msay) { G.undo = null; G.msay = null; } }
+async function loopBuf(i) {
+  if (S[i].buffer) return S[i].buffer;
+  const bytes = await audioBytes(DATA[i].id), dc = ctx || new OfflineAudioContext(1, 1, 48000), b = await dc.decodeAudioData(bytes);
+  if (!S[i].buffer) S[i].buffer = b;
+  return S[i].buffer;
+}
+const rowsKey = rows => SLOTS.map(s => rows[s].rel.join(",") + "|" + (rows[s].timing_ms || []).join(",")).join(";");
+function gateText(g) {
+  return g.why === "nokick" ? "This loop has no kick lane to match on: your kit stays"
+    : `This loop doesn't sound like drum-machine one-shots (its kick is still ${g.kickD.toFixed(1)} dB away): your kit stays`;
+}
+function syncMatch() {
+  const b = $("matchbtn"); if (!b) return;
+  const i = G.sel, shared = G.view === "shared", ok = !shared && !!(DATA[i] && DATA[i].lanes) && G.snd !== "clicks", run = G.matching;
+  b.disabled = !ok || !!run;
+  b.title = shared ? "needs the loop's audio: drop the loop itself to match it" : `set ${L2MV.label(G.snd)}'s Global, its lanes and Space so it sounds like this loop's drums (the preview only: the .mid doesn't change)`;
+  $("matchundo").hidden = !(G.undo && G.undo.set === G.snd) || !!run;
+  const say = $("matchsay");
+  say.textContent = run ? `matching ${L2MV.label(run.set)}… (${((performance.now() - run.t0) / 1000).toFixed(1)} s)`
+    : shared ? "needs the loop's audio" : G.msay && G.msay.i === i && G.msay.set === G.snd ? G.msay.text : "";
+  say.title = say.textContent;
+  const m = ok && S[i].match, h = m && m.hints[G.snd], el = $("matchhint");
+  el.hidden = !h || !!run;
+  if (h === "busy") el.innerHTML = `<span class="dim">comparing the other sets…</span>`;
+  else if (h) {
+    el.innerHTML = `Closest set: <b>${esc(L2MV.label(h.set))}</b> · <button class="link" id="matchthere" title="switch Sound to ${esc(L2MV.label(h.set))} and match there (${h.lead.toFixed(1)} dB closer than the next set)">Match there</button>`;
+    $("matchthere").onclick = () => { const to = h.set; setSound(to); runMatch(G.sel, to); };
+  }
+}
+async function runMatch(i, set, auto = false) {
+  const a = DATA[i];
+  if (G.matching || !a || !a.lanes || G.view !== "loop" || !L2MV.SETS[set]) return;
+  const tok = {}, t0 = performance.now();
+  G.matching = { i, set, t0, tok }; G.msay = null;
+  const live = () => !!G.matching && G.matching.tok === tok && DATA[i] === a && G.sel === i && G.snd === set && G.view === "loop";
+  const tick = setInterval(syncMatch, 100); syncMatch();
+  let done = false;
+  try {
+    const buf = await loopBuf(i); if (!live()) throw new Error("aborted");
+    const rows = slots(i), key = rowsKey(rows);
+    let m = S[i].match;
+    if (!m || m.key !== key || m.buf !== buf) m = S[i].match = { key, buf, sr: buf.sampleRate, M: L2MM.measureLoop(L2MM.mono(buf), buf.sampleRate, a, rows), per: {}, space: {}, hints: {} };
+    if (m.M.kick && !m.per[set]) { const r = await L2MM.match(L2MV, m.sr, m.M, { sets: [set], alive: live }); m.per[set] = r.per[set]; }
+    if (!live()) throw new Error("aborted");
+    const P = m.per[set], g = L2MM.gate(m.M, P);
+    if (!g.pass) G.msay = { i, set, text: gateText(g) };
+    else {
+      const sp = L2MM.split(m.M, P);
+      if (!(set in m.space)) m.space[set] = (await L2MM.fitSpace(L2MV, m.sr, m.M, { set, per: m.per, ...sp }, { alive: live })).space;
+      if (!live()) throw new Error("aborted");
+      writeMatch(set, sp, m.space[set]);
+      const n = Object.keys(sp.lanes).length, room = m.space[set];
+      G.msay = { i, set, text: `Matched: ${L2MV.label(set)} · ${n} lane${n === 1 ? "" : "s"} · ${room ? `Space ${room.size} s ${fmtDb(room.amt)}` : "no Space"}` };
+      if (auto) toast(`Matched <b>${esc(L2MV.label(set))}</b> to <b>${esc(a.file)}</b> (the preview only)`, "ok", "", { label: "Undo match", fn: undoMatch });
+    }
+    done = true;
+  } catch (e) {
+    if (e.message !== "aborted") { G.msay = { i, set, text: "the match failed: " + plainError(e.message) }; console.error(e); }
+  } finally {
+    clearInterval(tick);
+    if (G.matching && G.matching.tok === tok) G.matching = null;
+    syncSound();
+  }
+  if (done && G.shapeOpen) hintPass(i, set);
+}
+async function hintPass(i, set) {
+  const m = S[i] && S[i].match;
+  if (!m || !m.per[set] || set in m.hints || G.matching || G.view !== "loop" || G.sel !== i || !m.M.kick) return;
+  const have = Object.fromEntries(Object.entries(m.per).filter(([, p]) => p.toned));
+  m.hints[set] = "busy"; syncMatch();
+  const live = () => S[i] && S[i].match === m && G.shapeOpen && !G.matching && G.sel === i;
+  try {
+    const R = await L2MM.match(L2MV, m.sr, m.M, { sets: L2MM.SETS, have, alive: live });
+    for (const [s, p] of Object.entries(R.per)) if (p.toned) m.per[s] = p;
+    m.hints[set] = L2MM.hintOf(m.M, R, set);
+  } catch (e) { delete m.hints[set]; if (e.message !== "aborted") console.error(e); }
+  syncMatch();
+}
+function writeMatch(set, sp, room) {
+  G.undo = { set, ctl: G.sndctl[set], lanes: G.lanectl[set], space: G.spacectl[set] };
+  putSet(set, sp.global, Object.keys(sp.lanes).length ? sp.lanes : undefined, room ? { amt: room.amt, size: room.size } : undefined);
+}
+function putSet(set, ctl, lanes, space) {
+  if (ctl && !L2MV.isCentre(ctl)) G.sndctl[set] = { ...ctl }; else delete G.sndctl[set];
+  if (lanes) G.lanectl[set] = JSON.parse(JSON.stringify(lanes)); else delete G.lanectl[set];
+  G.sndctl = L2MV.readCtl(JSON.stringify(G.sndctl)); G.lanectl = L2MV.readLanes(JSON.stringify(G.lanectl));
+  store.set("l2m.soundctl", JSON.stringify(G.sndctl)); store.set("l2m.lanectl", JSON.stringify(G.lanectl));
+  setSpaceCtl(set, space || null);
+}
+function undoMatch() {
+  const u = G.undo; if (!u) return;
+  putSet(u.set, u.ctl, u.lanes, u.space);
+  G.undo = null; G.msay = { i: G.sel, set: u.set, text: "Match undone: the set is as it was" };
+  syncSound();
 }
 const KITC = `<div class="tgrp"><span id="kitcl">Kit</span><span class="kitc" role="group" aria-labelledby="kitcl"><button class="mini" id="kitprev" aria-label="Previous kit ([)" title="previous kit ([)">‹</button><select id="kitc" aria-label="Kit"></select><button class="mini" id="kitnext" aria-label="Next kit (])" title="next kit (])">›</button></span></div>`;
 function setKit(name, refocus) {
@@ -825,6 +966,7 @@ async function addFiles(files) {
       if (a.song && G.song) { a.skipped = `${a.seconds} s: opened in Song → loops`; songFromCache(a.id, a.file); setMode("song"); }
     } catch (e) { DATA[i] = { file: f.name, error: e.message }; }
     renderAll();
+    if (G.matchnew && G.sel === i && DATA[i].lanes && G.view === "loop" && G.mode === "loops" && G.snd !== "clicks") runMatch(i, G.snd, true);
   }
 }
 
@@ -1165,7 +1307,7 @@ G.vloop = 80; G.vmidi = 70; G.start = "bar1";
 let noiseBuf;
 const gmNote = s => ((/^GM/.test(G.kit) && G.kits[G.kit]) || G.kits.GM || {})[s];
 function engReady() {
-  if (!eng) { eng = L2MV.engine(ctx); eng.set = G.snd; eng.c = sndCtl(); eng.lc = G.lanectl[G.snd] || {}; eng.setVol(G.vmidi / 100); eng.apply(); }
+  if (!eng) { eng = L2MV.engine(ctx); eng.set = G.snd; eng.c = sndCtl(); eng.lc = G.lanectl[G.snd] || {}; eng.space = spaceOf(G.snd); eng.setVol(G.vmidi / 100); eng.apply(); }
   return eng;
 }
 function voice(s, t, vel) { engReady().hit(s, t, vel, G.snd === "gm" ? gmNote(s) : undefined); }
