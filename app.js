@@ -157,7 +157,13 @@ function setShape(open, refocus = true) {
   const pop = $("shapepop"), btn = $("shapebtn"); if (!pop || !btn) { G.shapeOpen = false; return; }
   if (open && G.snd === "clicks") open = false;
   G.shapeOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
-  if (open) pop.classList.toggle("flip", btn.getBoundingClientRect().left + pop.offsetWidth > document.documentElement.clientWidth - 16);
+  if (open) {
+    const vw = document.documentElement.clientWidth;
+    pop.style.left = pop.style.right = "";
+    pop.classList.toggle("flip", btn.getBoundingClientRect().left + pop.offsetWidth > vw - 16);
+    const r = pop.getBoundingClientRect(), dx = r.left < 16 ? 16 - r.left : Math.min(0, vw - 16 - r.right);
+    if (dx) { pop.style.left = `${r.left + dx - $("shapewrap").getBoundingClientRect().left}px`; pop.style.right = "auto"; }
+  }
   if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`).focus(); }
   else if (refocus) btn.focus();
 }
