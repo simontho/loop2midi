@@ -1,5 +1,7 @@
 loop2midi © 2026 simontho. All rights reserved.
 
+The demo loop (demo/canopy-118.wav, Canopy 118 BPM) is loop2midi's own, synthesised by simontho: not a sample.
+
 loop2midi web app: third-party code compiled into l2m_web.wasm
 
 == pocketfft (cpp/third_party/pocketfft, BSD-3-Clause; three local patches) ==

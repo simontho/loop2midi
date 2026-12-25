@@ -23,4 +23,4 @@ Everything runs on your own machine. The analysis is compiled to WebAssembly and
 
 This repository holds the built web app that GitHub Pages serves. The source code is not published here.
 
-loop2midi © 2026 simontho. All rights reserved. The app includes [pocketfft](https://gitlab.mpcdf.mpg.de/mtr/pocketfft) (BSD-3-Clause) and [dr_libs](https://github.com/mackron/dr_libs) (public domain / MIT-0). Their full licences are in [LICENSES.txt](LICENSES.txt).
+loop2midi © 2026 simontho. All rights reserved. The demo loop (Canopy, 118 bpm) is loop2midi's own, synthesised by simontho: not a sample. The app includes [pocketfft](https://gitlab.mpcdf.mpg.de/mtr/pocketfft) (BSD-3-Clause) and [dr_libs](https://github.com/mackron/dr_libs) (public domain / MIT-0). Their full licences are in [LICENSES.txt](LICENSES.txt).

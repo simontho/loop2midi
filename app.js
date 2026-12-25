@@ -23,9 +23,12 @@ const ICON = {
   grip: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="6" r=".6"/><circle cx="15" cy="6" r=".6"/><circle cx="9" cy="12" r=".6"/><circle cx="15" cy="12" r=".6"/><circle cx="9" cy="18" r=".6"/><circle cx="15" cy="18" r=".6"/></svg>`,
   play: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l16 9-16 9z"/></svg>`,
   stop: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16"/></svg>`,
+  sound: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12"/></svg>`,
   link: `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14l4-4M8.5 11.5l-2 2a3.5 3.5 0 005 5l2-2M15.5 12.5l2-2a3.5 3.5 0 00-5-5l-2 2"/></svg>`,
+  share: `<svg class="i ish" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M8 7l4-4 4 4M8 10H5v11h14V10h-3"/></svg>`,
 };
 
+const PHONE = matchMedia("(max-width: 720px)");
 const G = { kits: {}, kit: "Kong", bars: "2", layout: "single", sep: false, view: "loop",
             sel: -1, playing: false, outdir: "", drumsep: false, mode: "loops", song: false, songStems: false, menu: false, more: false };
 const DATA = [];
@@ -47,7 +50,7 @@ const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { ret
 G.more = store.get("l2m.more") === "1";
 G.squares = store.get("l2m.squares") === "grey" ? "grey" : "color";
 document.body.classList.toggle("sq-color", G.squares === "color");
-const SQUARES = id => `<div class="tgrp"><span id="${id}l">Squares</span><div class="seg" id="${id}" data-sq role="group" aria-labelledby="${id}l"><button data-v="grey">Grey</button><button data-v="color">Color</button></div></div>`;
+const SQUARES = (id, cls = "") => `<div class="tgrp${cls ? " " + cls : ""}"><span id="${id}l">Squares</span><div class="seg" id="${id}" data-sq role="group" aria-labelledby="${id}l"><button data-v="grey">Grey</button><button data-v="color">Color</button></div></div>`;
 function markSquares() {
   document.querySelectorAll(".seg[data-sq] button").forEach(b => { const on = b.dataset.v === G.squares; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
 }
@@ -73,10 +76,11 @@ const SHAPE_KNOB = k => { const c = L2MV.CTL[k];
 const SPACE_OFF = L2MV.SPACE.min - 1;
 const SPACE_KNOB = `<div class="knob spknob" id="spknob"><div class="top"><label for="shp-space">Space</label><span class="val" id="shpv-space"></span></div>
     <div class="rng"><input type="range" id="shp-space" min="${SPACE_OFF}" max="${L2MV.SPACE.max}" step="1"><span class="tick off" style="left:${1 / (L2MV.SPACE.max - SPACE_OFF) * 100}%"></span></div><div class="say" id="shps-space"></div></div>`;
-const SHAPE_RADIO = (p, cls) => `<button class="mini ${cls}" role="radio" data-pick="${p}" aria-checked="false" tabindex="-1" aria-label="${p === "set" ? "Global" : NAME[p]}">${p === "set" ? "Global" : NAME[p]}</button>`;
+const SHAPE_RADIO = (p, cls) => `<button class="mini ${cls}" role="radio" data-pick="${p}" aria-checked="false" tabindex="-1" aria-label="${p === "set" ? "Global" : NAME[p]}">${p === "set" ? "Global" : `<span class="ln">${NAME[p]}</span><span class="sn">${SHORT[p]}</span>`}</button>`;
 const SOUND = `<div class="tgrp" id="sndgrp"><span id="sndl">Sound</span><span class="kitc sndc" role="group" aria-labelledby="sndl"><button class="mini" id="sndprev" aria-label="Previous sound (Shift + [)" title="previous sound (Shift + [)">‹</button><select id="snd" aria-label="Sound">${L2MV.ORDER.map(id => `<option value="${id}" title="${esc(L2MV.title(id))}">${L2MV.label(id)}</option>`).join("")}</select><button class="mini" id="sndnext" aria-label="Next sound (Shift + ])" title="next sound (Shift + ])">›</button></span>
+  <div class="pchips" id="sndchips" role="radiogroup" aria-labelledby="sndl">${L2MV.ORDER.map(id => `<button class="mini" role="radio" data-snd="${id}" aria-checked="false" title="${esc(L2MV.title(id))}">${L2MV.label(id)}</button>`).join("")}</div>
   <span class="popwrap" id="shapewrap"><button class="mini shapebtn" id="shapebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shapepop">Shape ▾</button>
-    <div class="pop shapepop" id="shapepop" role="dialog" aria-labelledby="shapeh" hidden><h4 id="shapeh"></h4><div class="sub">the preview only: the .mid doesn't change</div>
+    <div class="pop shapepop" id="shapepop" role="dialog" aria-labelledby="shapeh" hidden><h4 id="shapeh"></h4><div class="pshl">Shape</div><div class="sub">the preview only: the .mid doesn't change</div>
       <div class="mrow"><button class="mini" id="matchbtn">Match the loop</button><button class="mini" id="matchundo" title="put back what the match changed in this set" hidden>Undo match</button><span class="msay" id="matchsay" role="status"></span></div>
       <div class="mhint" id="matchhint" hidden></div>
       <div class="pbody"><div class="lpick" id="shapepick" role="radiogroup" aria-orientation="vertical" aria-label="What the faders shape: Global or one lane">
@@ -106,8 +110,11 @@ function globalSay(k) {
 function syncSound() {
   const clicks = G.snd === "clicks", c = sndCtl(), sp = spaceOf(G.snd), led = lanesEd(), ged = !L2MV.isCentre(c) || !!sp, ed = !clicks && (ged || led.length > 0);
   if (eng) { eng.set = G.snd; eng.c = c; eng.lc = G.lanectl[G.snd] || {}; eng.space = sp; eng.apply(); }
+  const sb = $("sndbtn"); if (sb) sb.title = `${sndLabel()}: sound, kit, volume`;
   const sel = $("snd"); if (!sel) return;
   sel.value = G.snd; sel.title = L2MV.title(G.snd);
+  for (const el of document.querySelectorAll("#sndchips [data-snd]")) { const on = el.dataset.snd === G.snd; el.setAttribute("aria-checked", String(on)); el.tabIndex = on ? 0 : -1; }
+  $("sndsheet").classList.toggle("noshape", clicks);
   const what = [ged ? "Global" : "", led.length ? `${led.length} lane${led.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" + ");
   const b = $("shapebtn"); b.disabled = clicks; b.classList.toggle("edited", ed);
   b.title = clicks ? "Clicks has no shape" : `shape the preview sound: Decay, Tone, Tune, Drive, for every lane (Global) or one (the .mid doesn't change)${ed ? `; changed for this set: ${what}` : ""}`;
@@ -142,7 +149,8 @@ function setSound(id, refocus) {
   G.snd = L2MV.readSound(id); store.set("l2m.sound", G.snd);
   if (G.snd === "clicks" && G.shapeOpen) setShape(false, false);
   syncSound();
-  const el = refocus && $(refocus); if (el) el.focus({ preventScroll: true });
+  const el = refocus && (refocus.startsWith("#") ? document.querySelector(refocus) : $(refocus)); if (el) el.focus({ preventScroll: true });
+  if (G.sndOpen) hintPass(G.sel, G.snd);
 }
 function stepSound(d, refocus) { const o = L2MV.ORDER, j = o.indexOf(G.snd); setSound(o[((j + d) % o.length + o.length) % o.length], refocus); }
 function setCtl(k, v) {
@@ -176,10 +184,11 @@ function setPick(p, hear) {
   if (hear && shapeLane()) hearLane(G.shapePick);
 }
 function setShape(open, refocus = true) {
-  const pop = $("shapepop"), btn = $("shapebtn"); if (!pop || !btn) { G.shapeOpen = false; return; }
+  const pop = $("shapepop"), btn = $("shapebtn"); if (!pop || !btn) { G.shapeOpen = false; syncSheets(); return; }
   if (open && G.snd === "clicks") open = false;
   G.shapeOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
-  if (open) {
+  pop.style.left = pop.style.right = "";
+  if (open && !PHONE.matches) {
     const vw = document.documentElement.clientWidth;
     pop.style.left = pop.style.right = "";
     pop.classList.toggle("flip", btn.getBoundingClientRect().left + pop.offsetWidth > vw - 16);
@@ -188,12 +197,18 @@ function setShape(open, refocus = true) {
   }
   if (open) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (refocus) document.querySelector(`#shapepick [data-pick="${G.shapePick}"]`).focus(); hintPass(G.sel, G.snd); }
   else if (refocus) btn.focus();
+  syncSheets();
 }
 function hearLane(s) { audioReady(); voice(s, ctx.currentTime + .02, 110); }
 function wireSound() {
   const sel = $("snd"); if (!sel) return;
   sel.onchange = () => setSound(sel.value, "snd");
   $("sndprev").onclick = () => stepSound(-1, "sndprev"); $("sndnext").onclick = () => stepSound(1, "sndnext");
+  document.querySelectorAll("#sndchips [data-snd]").forEach(b => {
+    b.onclick = () => setSound(b.dataset.snd, `#sndchips [data-snd="${b.dataset.snd}"]`);
+    b.onkeydown = e => { const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!d) return;
+      e.preventDefault(); const o = L2MV.ORDER, j = (o.indexOf(G.snd) + d + o.length) % o.length; setSound(o[j], `#sndchips [data-snd="${o[j]}"]`); };
+  });
   $("shapebtn").onclick = () => setShape(!G.shapeOpen);
   $("shapereset").onclick = () => resetShape(shapeLane() || "set");
   $("shapelanes").onclick = () => resetShape("lanes");
@@ -310,14 +325,15 @@ async function runMatch(i, set, auto = false) {
     if (G.matching && G.matching.tok === tok) G.matching = null;
     syncSound();
   }
-  if (done && G.shapeOpen) hintPass(i, set);
+  if (done && shapeShown()) hintPass(i, set);
 }
+const shapeShown = () => G.shapeOpen || (!!G.sndOpen && G.snd !== "clicks");
 async function hintPass(i, set) {
   const m = S[i] && S[i].match;
   if (!m || !m.per[set] || set in m.hints || G.matching || G.view !== "loop" || G.sel !== i || !m.M.kick) return;
   const have = Object.fromEntries(Object.entries(m.per).filter(([, p]) => p.toned));
   m.hints[set] = "busy"; syncMatch();
-  const live = () => S[i] && S[i].match === m && G.shapeOpen && !G.matching && G.sel === i;
+  const live = () => S[i] && S[i].match === m && shapeShown() && !G.matching && G.sel === i;
   try {
     const R = await L2MM.match(L2MV, m.sr, m.M, { sets: L2MM.SETS, have, alive: live });
     for (const [s, p] of Object.entries(R.per)) if (p.toned) m.per[s] = p;
@@ -342,7 +358,7 @@ function undoMatch() {
   G.undo = null; G.msay = { i: G.sel, set: u.set, text: "Match undone: the set is as it was" };
   syncSound();
 }
-const KITC = `<div class="tgrp"><span id="kitcl">Kit</span><span class="kitc" role="group" aria-labelledby="kitcl"><button class="mini" id="kitprev" aria-label="Previous kit ([)" title="previous kit ([)">‹</button><select id="kitc" aria-label="Kit"></select><button class="mini" id="kitnext" aria-label="Next kit (])" title="next kit (])">›</button></span></div>`;
+const KITC = `<div class="tgrp kitg"><span id="kitcl">Kit</span><span class="kitc" role="group" aria-labelledby="kitcl"><button class="mini" id="kitprev" aria-label="Previous kit ([)" title="previous kit ([)">‹</button><select id="kitc" aria-label="Kit"></select><button class="mini" id="kitnext" aria-label="Next kit (])" title="next kit (])">›</button></span><div class="pchips" id="kitchips" role="radiogroup" aria-labelledby="kitcl"></div></div>`;
 function setKit(name, refocus) {
   if (!G.kits[name] || name === G.kit) return;
   G.kit = name; $("kit").value = name; renderAll();
@@ -354,6 +370,13 @@ function wireKit() {
   sel.innerHTML = Object.keys(G.kits).map(k => `<option ${k === G.kit ? "selected" : ""}>${esc(k)}</option>`).join("");
   sel.onchange = () => setKit(sel.value, "#kitc");
   $("kitprev").onclick = () => stepKit(-1, "#kitprev"); $("kitnext").onclick = () => stepKit(1, "#kitnext");
+  const ks = Object.keys(G.kits), kc = $("kitchips");
+  kc.innerHTML = ks.map((k, j) => `<button class="mini" role="radio" data-k="${j}" aria-checked="${k === G.kit}" tabindex="${k === G.kit ? 0 : -1}">${esc(k.split(" /")[0])}</button>`).join("");
+  kc.querySelectorAll("[data-k]").forEach(b => {
+    b.onclick = () => setKit(ks[+b.dataset.k], `#kitchips [data-k="${b.dataset.k}"]`);
+    b.onkeydown = e => { const d = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!d) return;
+      e.preventDefault(); const j = (ks.indexOf(G.kit) + d + ks.length) % ks.length; setKit(ks[j], `#kitchips [data-k="${j}"]`); };
+  });
 }
 function wireSquares() { document.querySelectorAll(".seg[data-sq] button").forEach(b => b.onclick = () => setSquares(b.dataset.v)); markSquares(); }
 
@@ -382,7 +405,7 @@ function downloadUrl(url, name) { const a = document.createElement("a"); a.href 
 let toastTimer;
 function toast(html, kind = "ok", detail = "", act = null, ms = 0) {
   const el = $("toast");
-  el.innerHTML = `<span class="${kind === "ok" ? "ok" : "bad"}" aria-hidden="true">${kind === "ok" ? "✓" : "!"}</span><span>${html}</span>`;
+  el.innerHTML = (kind === "tip" ? "" : `<span class="${kind === "ok" ? "ok" : "bad"}" aria-hidden="true">${kind === "ok" ? "✓" : "!"}</span>`) + `<span>${html}</span>`;
   if (act) { const b = document.createElement("button"); b.className = "mini"; b.textContent = act.label; b.onclick = act.fn; el.append(b); }
   el.title = detail; el.classList.add("show");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove("show"), ms || (act ? 8000 : kind === "ok" ? 2800 : 6500));
@@ -504,6 +527,7 @@ function markState() {
   const el = $("lstatus"), i = G.sel;
   if (el) { const s = stateOf(i); el.className = "status" + (s === "saved" ? " ok" : ""); el.title = STATE_TIP[s] || "";
             el.textContent = s === "saved" ? "✓ saved" : s === "edited" ? "● edited since saved" : ""; }
+  const so = $("saveone"); if (so && G.view === "loop") so.dataset.st = stateOf(i);
   renderHeader();
 }
 
@@ -513,6 +537,7 @@ function renderHeader() {
   const n = loopsReady();
   $("saveallt").textContent = n ? `Save all (${n})` : "Save all";
   $("saveall").disabled = !n;
+  { const w = STATIC ? "Download all" : "Save all"; $("saveall2t").textContent = n > 1 ? `${w} (${n})` : w; $("saveall2").disabled = !n; }
   $("saveall").title = STATIC ? "download every open loop's .mid (one zip for two or more)" : `write every open loop's .mid into the output folder: ${G.outdir || ""}`;
   document.body.classList.toggle("view-batch", G.view === "batch" && !song);
   document.body.classList.toggle("view-shared", G.view === "shared" && !song);
@@ -521,10 +546,26 @@ function renderHeader() {
 }
 function setMenu(open, refocus = true) {
   G.menu = open; $("pop").hidden = !open; $("setbtn").setAttribute("aria-expanded", String(open));
-  if (open) { if (G.shapeOpen) setShape(false, false); $("kit").focus(); } else if (refocus) $("setbtn").focus();
+  if (open) { if (G.sndOpen) setSndSheet(false, false); if (G.shapeOpen) setShape(false, false); if (G.shareOpen) setSharePop(false, false); if (PHONE.matches) $("pop").focus({ preventScroll: true }); else $("kit").focus(); }
+  else if (refocus) $("setbtn").focus();
+  syncSheets();
 }
+function syncSheets() {
+  if (!$("sndsheet")) G.sndOpen = false;
+  document.body.classList.toggle("snd-open", !!G.sndOpen && PHONE.matches);
+  document.body.classList.toggle("sheet-open", (!!G.sndOpen && PHONE.matches) || ["pop", "shapepop", "sharepop"].some(id => $(id) && !$(id).hidden));
+}
+const sndLabel = () => `${L2MV.label(G.snd)} · ${G.kit}`;
+function setSndSheet(open, refocus = true) {
+  G.sndOpen = open && PHONE.matches; const b = $("sndbtn"); if (b) b.setAttribute("aria-expanded", String(G.sndOpen));
+  if (G.sndOpen) { if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); $("sndsheet").focus({ preventScroll: true }); hintPass(G.sel, G.snd); }
+  else { if (G.shapeOpen) setShape(false, false); if (refocus && b) b.focus({ preventScroll: true }); }
+  syncSheets();
+}
+function closeSheets() { if (G.shapeOpen) { setShape(false, false); if (G.sndOpen) return syncSheets(); } if (G.sndOpen) setSndSheet(false, false); if (G.menu) setMenu(false, false); if (G.shareOpen) setSharePop(false, false); if (G.shapeOpen) setShape(false, false); syncSheets(); }
 
 function renderList() {
+  document.body.classList.toggle("no-loops", !DATA.length);
   $("list").innerHTML = DATA.map((a, i) => {
     if (a.busy) return `<div class="item skip"><div class="n">${esc(a.file)}</div><div class="m busy">analysing…</div></div>`;
     if (a.error) return `<div class="item skip" title="${esc(a.error)}"><div class="n">${esc(a.file)}</div><div class="m err">${esc(plainError(a.error))}</div></div>`;
@@ -653,12 +694,12 @@ function faderAria(i, s, L) {
   return { now: v, text: `${v} %${off ? `, Density ${signed(off)}` : ""}${kn > 0 ? `, knee ${Math.round((1 - kn) * 100)} %` : ""}` };
 }
 const isMuted = (st, s) => st.mute[s] || (Object.values(st.solo).some(Boolean) && !st.solo[s]);
-function laneRow(i, s, L, H) {
-  const st = S[i], kit = G.kits[G.kit] || {}, ar = faderAria(i, s, L);
-  const nm = ROLES[s] ? `<select data-role="${s}" aria-label="${NAME[s]} lane plays as">${ROLES[s].map(o => `<option value="${o}" ${st.roles[s] === o ? "selected" : ""}>${NAME[o]}</option>`).join("")}</select>` : `<span>${NAME[s]}</span>`;
-  return `<tr data-lane="${s}" class="${isMuted(st, s) ? "muted" : ""}"><td class="lname"><div class="nm">${nm}</div><div class="tmw">${laneSub(i, s, L, H)}</div></td>
+function laneRow(i, s, L, H, r) {
+  const st = S[i], kit = G.kits[G.kit] || {}, ar = faderAria(i, s, L), short = SHORT[ROLES[s] ? st.roles[s] : s];
+  const nm = ROLES[s] ? `<select data-role="${s}" aria-label="${NAME[s]} lane plays as">${ROLES[s].map(o => `<option value="${o}" ${st.roles[s] === o ? "selected" : ""}>${NAME[o]}</option>`).join("")}</select>` : `<span class="ln">${NAME[s]}</span>`;
+  return `<tr data-lane="${s}" class="${isMuted(st, s) ? "muted" : ""}" style="--r: ${r}"><td class="lname"><div class="nm${ROLES[s] ? " sel" : ""}">${nm}<span class="sn" aria-hidden="true">${short}</span></div><div class="tmw">${laneSub(i, s, L, H)}</div></td>
     <td class="cellsc"><div class="cells">${laneCells(i, s, L, H)}</div></td>
-    <td class="thr"><div class="lf" role="slider" tabindex="0" data-lf="${s}" aria-label="${NAME[s]} lane density" aria-valuemin="0" aria-valuemax="${LD_MAX}" aria-valuenow="${ar.now}" aria-valuetext="${ar.text}"
+    <td class="thr"><span class="fn" aria-hidden="true">${short}</span><div class="lf" role="slider" tabindex="0" data-lf="${s}" aria-label="${NAME[s]} lane density" aria-valuemin="0" aria-valuemax="${LD_MAX}" aria-valuenow="${ar.now}" aria-valuetext="${ar.text}"
       title="${NAME[s]}'s lane density: right = more notes; the hits left of the thumb play. Drag, or ← → (Shift: 5), Home / End. ▲ = the knee, where the levels drop off">${faderInner(i, s, L)}</div><span class="lfv">${ar.now}</span></td>
     <td class="note">${kit[s]} ${noteName(kit[s])}</td>
     <td class="ms"><button class="${st.mute[s] ? "on" : ""}" data-m="${s}" aria-label="Mute ${NAME[s]}" aria-pressed="${!!st.mute[s]}" title="mute (a muted lane isn't saved)">M</button> <button class="${st.solo[s] ? "on" : ""}" data-s="${s}" aria-label="Solo ${NAME[s]}" aria-pressed="${!!st.solo[s]}" title="solo (preview only)">S</button></td></tr>`;
@@ -666,7 +707,7 @@ function laneRow(i, s, L, H) {
 const noteCount = (st, H) => Object.entries(H).filter(([s]) => !st.mute[s]).reduce((t, [, r]) => t + r.filter(Boolean).length, 0);
 function countText(i, H) { const a = DATA[i], n = a.lanes.kick.rel.length; return `${(+a.tempo.value).toFixed(2)} bpm · ${n / 16} bar${n > 16 ? "s" : ""} · ${noteCount(S[i], H)} notes`; }
 
-const thumbAt = (v, max) => `calc(${(v / max * 100).toFixed(2)}% - ${(v / max * 14 - 7).toFixed(1)}px)`;
+const thumbAt = (v, max) => `calc(${(v / max * 100).toFixed(2)}% - ${(v / max * 14 - 7).toFixed(1)}px + ${(0.5 - v / max).toFixed(4)} * (var(--thumb) - 14px))`;
 function densSay(st) {
   const offs = SLOTS.filter(s => laneOff(st, s)).map(s => `${NAME[s]} ${signed(laneOff(st, s))}`);
   return `default ${DEFAULT_DENSITY} %${offs.length ? ` · ${offs.length > 4 ? `${offs.slice(0, 3).join(", ")} + ${offs.length - 3} more` : offs.join(", ")}` : ""}`;
@@ -683,39 +724,62 @@ function shapeSay(a, st) {
 }
 function shapeRow(a, st) {
   const say = shapeSay(a, st);
-  const knob = (id, label, mean, v, max, sayv, tick) => `<div class="knob" id="k-${id}"><div class="top"><label for="${id}">${label}</label><span class="say">${mean}</span><span class="val">${v} %</span></div>
+  const knob = (id, label, mean, v, max, sayv, tick, phone) => `<div class="knob" id="k-${id}" title="${esc(sayv)}"><div class="top"><label for="${id}">${phone ? `<span class="dk">${label}</span><span class="pk">${phone}</span>` : label}</label><span class="say">${mean}</span><span class="val">${v} %</span></div>
     <div class="rng"><input type="range" min="0" max="${max}" value="${v}" id="${id}">${tick ? `<span class="tick" style="left:${thumbAt(100, 150)}" title="100 %: the loop"></span>` : ""}</div>
     <div class="say">${sayv}</div></div>`;
-  return `<div class="shape s4">${knob("dens", "Density", "every lane at once", st.density, 100, say.dens, false)}
+  return `<div class="shape s4"><h3 class="psect s-dens" title="right = more notes">Density<span class="sx">right = more notes</span></h3>
+    ${knob("dens", "Density", "every lane at once", st.density, 100, say.dens, false, "All lanes")}
+    <div class="eachl" title="M mute · S solo"><span>Each lane</span><span class="sx">M mute · S solo</span></div>
+    <h3 class="psect s-feel">Feel and dynamics</h3>
     ${knob("feel", "Feel", "quantised → the loop's timing", st.feel, 150, say.feel, true)}
     ${knob("dyn", "Dynamics", "flat → as heard", st.dyn, 150, say.dyn, true)}
-    <div class="knob" id="k-spread"><div class="top"><label for="spread">Spread</label><span class="seed"><label for="seed">Seed</label><input type="number" id="seed" min="0" max="127" step="1" value="${st.seed}" title="which hits Spread moves: 0–127 (the same Seed as Screenprint's)"><button class="mini" id="seednext" aria-label="Next seed" title="next seed">⟳</button></span><span class="val">${st.spread} %</span></div>
+    <div class="knob" id="k-spread" title="${esc(say.spread)}"><div class="top"><label for="spread">Spread</label><span class="seed"><label for="seed">Seed</label><input type="number" id="seed" min="0" max="127" step="1" value="${st.seed}" title="which hits Spread moves: 0–127 (the same Seed as Screenprint's)"><button class="mini" id="seednext" aria-label="Next seed" title="next seed">⟳</button></span><span class="val">${st.spread} %</span></div>
       <div class="rng"><input type="range" min="0" max="100" step="10" value="${st.spread}" id="spread" title="moves a share of Snare, Open Hat and Perc hits into Clap, Ride / Crash and Low Perc / Toms; each is judged at its new lane's density"></div>
       <div class="say">${say.spread}</div></div></div>`;
 }
 
+const DEMO = { url: "demo/canopy-118.wav", name: "Canopy 118 BPM.wav" };
+const HERO = `<div class="hero"><h2>Turn a drum loop into MIDI</h2>
+  <p>Drop a loop and get its kick, snare, hats and percussion as up to 8 lanes of drum notes, for Kong, Redrum or any drum machine. It runs in your browser: nothing is uploaded.</p>
+  <div class="cta"><button class="btn primary" id="herodemo" type="button">${ICON.play}Try a demo loop</button><button class="btn" id="herochoose" type="button">Choose loops…</button></div>
+  <ol><li><span><b>Drop</b> a WAV, AIFF, MP3 or FLAC drum loop.</span></li>
+    <li><span><b>Check</b> the tempo, where bar 1 starts and how many notes each lane writes.</span></li>
+    <li><span><b>Drag</b> the MIDI into your DAW, or download the .mid.</span></li></ol>
+  <div class="demo-note">The demo is Canopy, 118 bpm, one of Screenprint's factory loops.</div></div>`;
+async function tryDemo(btn) {
+  btn.disabled = true;
+  try {
+    const r = await fetch(DEMO.url);
+    if (!r.ok) throw new Error(`the demo loop didn't load (HTTP ${r.status})`);
+    await addFiles([new File([await r.blob()], DEMO.name, { type: "audio/wav" })]);
+  } catch (e) { fail(e, "Demo"); if (btn.isConnected) btn.disabled = false; }
+}
 function renderMain() {
   G.shareOpen = false;
+  const main = $("main");
+  main.className = "";
+  queueMicrotask(syncSheets);
   if (G.mode === "song") return renderSongMain();
   if (G.view === "shared") return renderShared();
   if (G.view === "batch") return renderBatch();
-  const i = G.sel, main = $("main"), a = DATA[i];
+  const i = G.sel, a = DATA[i];
   if (!a || a.busy || a.skipped || a.error) {
-    main.innerHTML = DATA.length ? `<div class="empty"><b>Pick a loop on the left</b></div>`
-      : `<div class="empty"><b>Drop drum loops on the left</b>each one becomes an 8-lane .mid</div>`;
+    main.innerHTML = DATA.length ? `<div class="empty"><b>Pick a loop on the left</b></div>` : HERO;
+    if (!DATA.length) { $("herodemo").onclick = e => tryDemo(e.currentTarget); $("herochoose").onclick = () => $("filepick").click(); }
     return;
   }
+  main.className = "loopv";
   const st = S[i], n = a.lanes.kick.rel.length;
   const { L, H } = hitsOf(i);
   const kind = a.kind.value === "stem" ? "stem:" + a.kind.detail.lane : "mix";
   const opts = [["mix", "Full mix"], ["stem:KICK", "Stem: Kick"], ["stem:SNR", "Stem: Snare / Clap"], ["stem:HAT", "Stem: Hats"], ["stem:PERC", "Stem: Perc"]];
-  let html = `<div class="titlebar"><h2 title="${esc(a.file)}">${esc(a.file)}</h2><span class="meta">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span>
+  let html = `<div class="titlebar"><h2 title="${esc(a.file)} · ${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz">${esc(a.file)}</h2><span class="meta">${a.seconds.toFixed(2)} s · ${a.sr / 1000} kHz${a.separated ? " · separated (drumsep)" : ""}</span>
     <span class="spacer"></span><span class="status" id="lstatus" role="status"></span>
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: always the MIDI you see now (it saves as you grab it)">${ICON.grip}Drag MIDI</div>
-    <button class="btn" id="saveone" title="${STATIC ? "download this loop's .mid" : `write this loop's .mid into the output folder: ${esc(G.outdir || "")}`}">${ICON.down}${STATIC ? "Download .mid" : "Save .mid"}</button>
-    ${STATIC ? `<div class="popwrap" id="sharewrap"><button class="btn" id="sharebtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="sharepop" title="a link that plays this pattern and gives its .mid (no audio is sent)">${ICON.link}Share</button>
-      <div class="pop sharepop" id="sharepop" role="dialog" aria-label="Share this pattern" hidden></div></div>` : ""}</div>`;
-  html += `<div class="params">
+    <button class="btn" id="saveone" aria-label="${STATIC ? "Download .mid" : "Save .mid"}" title="${STATIC ? "download this loop's .mid" : `write this loop's .mid into the output folder: ${esc(G.outdir || "")}`}">${ICON.down}<span class="bl">${STATIC ? "Download .mid" : "Save .mid"}</span></button>
+    ${STATIC ? `<div class="popwrap" id="sharewrap"><button class="btn" id="sharebtn" aria-label="Share" aria-haspopup="dialog" aria-expanded="false" aria-controls="sharepop" title="a link that plays this pattern and gives its .mid (no audio is sent)">${ICON.link}${ICON.share}<span class="bl">Share</span></button>
+      <div class="pop sharepop" id="sharepop" role="dialog" aria-label="Share this pattern" tabindex="-1" hidden></div></div>` : ""}</div>`;
+  html += `<div class="params"><h3 class="psect s-read">Read from the loop</h3>
     ${card("Tempo", a.tempo, `<input type="number" step="0.01" value="${a.tempo.value}" data-f="bpm" aria-label="Tempo, bpm">`, "bpm",
            { field: "bpm", act: octButtons(a), noWhy: a.tempo.source === "bars" })}
     ${card("Loop length", a.bars, `<input class="short" type="number" min="1" max="16" value="${a.bars.value}" data-f="bars" aria-label="Loop length, bars">`, "bars",
@@ -727,18 +791,22 @@ function renderMain() {
     ${card("Source", a.kind, `<select data-f="kind" aria-label="Source">${opts.map(([v, t]) => `<option value="${v}" ${v === kind ? "selected" : ""}>${t}</option>`).join("")}</select>`, "",
            { field: "kind", noWhy: true, below: (a.kind.detail && a.kind.detail.hint ? `<div class="why">${esc(a.kind.detail.hint)}</div>` : "") + (cutHint(a) ? `<div class="chiprow">${cutHint(a)}</div>` : "") })}
   </div>`;
-  html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${playLabel(G.playing)}</button>
-    <label class="vol">Loop <input type="range" min="0" max="100" value="${G.vloop}" id="vloop" aria-label="Loop volume"></label>
-    <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
+  html += `<div class="panel"><h3 class="psect s-prev">Preview</h3><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${playLabel(G.playing)}</button>
+    <button class="sndbtn" id="sndbtn" aria-haspopup="dialog" aria-expanded="${G.sndOpen ? "true" : "false"}" aria-controls="sndsheet" title="${sndLabel()}: sound, kit, volume">${ICON.sound}<span class="sbl">Sound</span> ▾</button>
+    <div class="sndsheet" id="sndsheet" role="dialog" aria-label="Preview sound" tabindex="-1"><h3 class="psect">Preview sound</h3>
+    <div class="volg"><span class="vlab">Volume</span><label class="vol">Loop <input type="range" min="0" max="100" value="${G.vloop}" id="vloop" aria-label="Loop volume"></label>
+    <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label></div>
     ${SOUND}${KITC}
-    <div class="tgrp"><span id="startl">From</span><div class="seg" id="start" role="group" aria-labelledby="startl"><button data-v="bar1">Bar 1</button><button data-v="loop">Loop start</button></div></div>
-    ${SQUARES("sq")}<span class="spacer"></span><span class="count" id="count">${countText(i, H)}</span></div>`;
+    <div class="tgrp fromg"><span id="startl">From</span><div class="seg" id="start" role="group" aria-labelledby="startl"><button data-v="bar1">Bar 1</button><button data-v="loop">Loop start</button></div></div></div>
+    ${SQUARES("sq", "sqt")}<span class="spacer"></span><span class="count" id="count">${countText(i, H)}</span></div>
+    <h3 class="psect s-pat">Pattern<span class="sx count" id="count2">${countText(i, H)}</span></h3>`;
   html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
     Array.from({ length: n }, (_, k) => `${k && k % 16 === 0 ? '<div class="bar"></div>' : ""}<div class="stn">${k % 16 === 0 ? k / 16 + 1 : k % 4 === 0 ? "·" : ""}</div>`).join("") +
     `</div></td><td class="thr">lane density</td><td class="note">note</td><td></td></tr>`;
+  let r = 0;
   [...SLOTS].reverse().forEach(s => {
-    if (s === "perc") html += `<tr class="sep"><td colspan="5"><div class="rule"></div></td></tr>`;
-    if (laneShown(i, s, L)) html += laneRow(i, s, L, H);
+    if (s === "perc") html += `<tr class="sep" style="--r: ${++r}"><td colspan="5"><div class="rule"></div></td></tr>`;
+    if (laneShown(i, s, L)) html += laneRow(i, s, L, H, ++r);
   });
   html += `</table></div>${shapeRow(a, st)}
     <div class="more ${G.more ? "open" : ""}" id="more"><button class="tog" id="tog" aria-expanded="${G.more}" aria-controls="adv">${G.more ? "▾" : "▸"} More: trims, fine offset</button>
@@ -747,7 +815,7 @@ function renderMain() {
         ${st.exp ? `<label class="check" title="An older sheet's per-hit splits (retired: Spread replaced them). Untick to turn them off for this loop."><input type="checkbox" id="exp" checked> Per-hit splits (retired)</label>` : ""}
         <label class="vol" title="fine phase: ms the grid starts after the loop's first sample">Offset <input type="number" step="1" value="${a.offset_ms.value}" data-f="offset_ms" aria-label="Offset, ms"> ms</label>
         ${a.offset_ms.source === "override" ? `<button class="mini" data-reset="offset_ms" aria-label="Offset: back to the suggestion">↺</button>` : ""}
-        ${cutRow(a)}</div>
+        ${cutRow(a)}<div class="sqmw">${SQUARES("sqm")}</div></div>
       <div class="legend"><span><span class="lg lvl"></span>shade = level (velocity): darker = quieter</span>
         <span><span class="lg tickl"><span></span></span>where the note lands (Feel above 0)</span>
         <span><span class="lg heard"></span>heard, but not written (right of the lane density thumb)</span>
@@ -771,10 +839,11 @@ function patchRows(i) {
     tr.classList.toggle("muted", isMuted(st, s));
   });
   $("count").textContent = countText(i, H);
+  if ($("count2")) $("count2").textContent = $("count").textContent;
   const say = shapeSay(DATA[i], st);
   for (const [id, v] of [["dens", st.density], ["feel", st.feel], ["dyn", st.dyn], ["spread", st.spread]]) {
     const k = $("k-" + id); if (!k) continue;
-    k.querySelector(".val").textContent = `${v} %`; k.querySelector(":scope > .say").textContent = say[id];
+    k.querySelector(".val").textContent = `${v} %`; k.querySelector(":scope > .say").textContent = say[id]; k.title = say[id];
   }
   if ($("seed") && document.activeElement !== $("seed")) $("seed").value = st.seed;
   const first = $("main").querySelector("table.grid .c.mv"); if (first) first.tabIndex = 0;
@@ -793,9 +862,16 @@ function wireFader(el, i) {
   const s = el.dataset.lf, st = S[i];
   const set = v => { v = Math.max(0, Math.min(LD_MAX, Math.round(v))); st.trim[s] = (100 - v) / 100 - (1 - st.density / 100); patchRows(i); };
   const at = e => { const r = el.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
-  el.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); el.focus({ preventScroll: true }); el.setPointerCapture(e.pointerId); at(e); });
-  el.addEventListener("pointermove", e => { if (el.hasPointerCapture(e.pointerId)) at(e); });
-  el.addEventListener("pointerup", e => { if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); });
+  let touch = null;
+  el.addEventListener("pointerdown", e => { if (e.button !== 0) return; e.preventDefault(); el.focus({ preventScroll: true }); el.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") touch = { x: e.clientX, y: e.clientY }; else at(e); });
+  el.addEventListener("pointermove", e => {
+    if (!el.hasPointerCapture(e.pointerId)) return;
+    if (touch) { const dx = Math.abs(e.clientX - touch.x); if (dx < 6 || dx < Math.abs(e.clientY - touch.y)) return; touch = null; }
+    at(e);
+  });
+  el.addEventListener("pointerup", e => { if (touch) at(e); touch = null; if (el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId); });
+  el.addEventListener("pointercancel", () => { touch = null; });
   el.addEventListener("keydown", e => {
     const v = laneDens(i, s), step = e.shiftKey ? 5 : 1;
     const to = { ArrowLeft: v - step, ArrowDown: v - step, ArrowRight: v + step, ArrowUp: v + step, PageDown: v - 10, PageUp: v + 10, Home: 0, End: LD_MAX }[e.key];
@@ -923,6 +999,7 @@ function wire() {
   $("vmidi").oninput = e => setVmidi(+e.target.value);
   const startSeg = v => { G.start = v; setSeg("start", G.start, startSeg); restart(); };
   wireSound(); wireKit(); setSeg("start", G.start, startSeg); wireSquares();
+  if ($("sndbtn")) $("sndbtn").onclick = () => setSndSheet(!G.sndOpen);
   $("saveone").onclick = saveOne;
   wireDrag(i);
   if ($("sharebtn")) $("sharebtn").onclick = () => setSharePop(!G.shareOpen);
@@ -1052,7 +1129,15 @@ async function shareLink(i) {
 }
 function buildSharePop(i) {
   const st = S[i], stem = stemOf(DATA[i].file), shown = stem.length > 30 ? stem.slice(0, 29) + "…" : stem;
-  $("sharepop").innerHTML = `<h4>Share this pattern</h4>
+  $("sharepop").innerHTML = PHONE.matches ? `<h4>Share this pattern</h4>
+    <div class="outrow"><input type="text" id="shareurl" readonly aria-label="Share link" spellcheck="false"><button class="btn primary" id="sharecopy">Copy</button></div>
+    <div class="psub">No audio and no file name are sent.</div>
+    <div class="row"><label for="sharetitle">Title</label><input type="text" id="sharetitle" placeholder="optional" spellcheck="false" autocomplete="off" value="${esc(st.shareTitle || "")}">
+      <div class="hint"><button class="link" id="sharestem" title="${esc(stem)}">use “${esc(shown)}”</button></div></div>
+    <label class="check"><input type="checkbox" id="sharematch" ${G.shareMatch ? "checked" : ""}> <span>Same file opens with my settings<span class="notes">Adds the file's fingerprint, not the audio or its name.</span></span></label>
+    <details><summary>What's in the link</summary><ul class="has" id="sharehas"></ul><div class="notes" id="sharelen" role="status">making the link…</div>
+      <div class="notes">Everything is after the <b>#</b>: browsers never send that part to a server, so the link is the only copy.</div></details>`
+  : `<h4>Share this pattern</h4>
     <div class="row"><label for="sharetitle">Title</label><input type="text" id="sharetitle" placeholder="untitled pattern" spellcheck="false" autocomplete="off" value="${esc(st.shareTitle || "")}">
       <div class="hint">Optional. The file name isn't sent: <button class="link" id="sharestem" title="${esc(stem)}">use “${esc(shown)}”</button></div></div>
     <div class="sect"><h4>In the link</h4><ul class="has" id="sharehas"></ul>
@@ -1066,7 +1151,7 @@ function buildSharePop(i) {
     if (v !== title.value) title.value = v;
     st.shareTitle = v; renderSharePop(i);
   };
-  $("sharestem").onclick = async () => { title.value = (await SHARE).clipUtf8(stem); st.shareTitle = title.value; title.focus(); renderSharePop(i); };
+  $("sharestem").onclick = async () => { title.value = (await SHARE).clipUtf8(stem); st.shareTitle = title.value; if (!PHONE.matches) title.focus(); renderSharePop(i); };
   $("sharematch").onchange = e => { G.shareMatch = e.target.checked; store.set("l2m.sharematch", G.shareMatch ? "1" : "0"); renderSharePop(i); };
   $("sharecopy").onclick = copyLink;
   $("shareurl").onfocus = e => e.target.select();
@@ -1091,8 +1176,10 @@ async function renderSharePop(i) {
 function setSharePop(open, refocus = true) {
   const pop = $("sharepop"), btn = $("sharebtn"); if (!pop || !btn) return;
   G.shareOpen = open; pop.hidden = !open; btn.setAttribute("aria-expanded", String(open)); btn.classList.toggle("on", open);
-  if (open) { if (G.menu) setMenu(false, false); if (G.shapeOpen) setShape(false, false); buildSharePop(G.sel); $("sharetitle").focus(); renderSharePop(G.sel); }
+  if (open) { if (G.menu) setMenu(false, false); if (G.sndOpen) setSndSheet(false, false); if (G.shapeOpen) setShape(false, false); buildSharePop(G.sel);
+              if (PHONE.matches) pop.focus({ preventScroll: true }); else $("sharetitle").focus(); renderSharePop(G.sel); }
   else if (refocus) btn.focus();
+  syncSheets();
 }
 async function copyLink() {
   const el = $("shareurl"), u = el.value;
@@ -1227,10 +1314,10 @@ function renderShared() {
   let html = `<div class="banner"><div class="bt"><b>${title}</b><p>${bpmText(d.bpm)} bpm · ${bars} bar${bars === 1 ? "" : "s"} · <span id="shcount">${noteWord(notes.length)}</span>. The MIDI came in the link; no audio was shared.</p></div>
     <span class="spacer"></span>${v2 ? sharedState(sh) : ""}
     <div class="btn dragh" id="dragmidi" draggable="true" role="button" tabindex="0" aria-label="Drag MIDI into Reason" title="drag into Reason: the MIDI you see, with this kit and tracks">${ICON.grip}Drag MIDI</div>
-    <button class="btn" id="saveone" title="download this pattern's .mid">${ICON.down}Download .mid</button>
+    <button class="btn" id="saveone" aria-label="Download .mid" title="download this pattern's .mid">${ICON.down}<span class="bl">Download .mid</span></button>
     <button class="mini" id="sharedclose" title="close it (the link comes off the address bar)">Close</button></div>`;
   html += `<div class="panel"><div class="transport"><button class="play" id="play" aria-label="${G.playing ? "Stop" : "Play"} (Space)" title="play / stop (Space)">${playLabel(G.playing)}</button>
-    <label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label>
+    <div class="volg"><span class="vlab">Volume</span><label class="vol">MIDI <input type="range" min="0" max="100" value="${G.vmidi}" id="vmidi" aria-label="MIDI volume"></label></div>
     ${SOUND}
     ${SQUARES("sq")}<span class="spacer"></span><span class="count" id="count">${esc(G.kit)} · ${G.layout === "tracks" ? "8 tracks" : "1 track"} · ${noteWord(liveCount(sh, notes))}</span></div>`;
   html += `<div class="gridbox"><table class="grid"><tr class="steps"><td></td><td><div class="cells">` +
@@ -1501,7 +1588,7 @@ function setOutdir(d) {
 }
 
 function select(i) { leaveShared(); G.sel = i; G.view = "loop"; renderAll(); restart(); }
-function renderAll() { renderHeader(); if (G.mode === "song") return renderSong(); renderList(); renderMain(); }
+function renderAll() { renderHeader(); if (G.mode === "song") { $("main").className = ""; return renderSong(); } renderList(); renderMain(); }
 
 async function exportSheet() {
   try {
@@ -1541,12 +1628,20 @@ async function init() {
   $("kit").onchange = e => { G.kit = e.target.value; renderAll(); };
   setSeg("modes", G.mode, setMode);
   $("setbtn").onclick = () => setMenu(!G.menu);
-  document.addEventListener("pointerdown", e => { if (G.menu && !e.target.closest("#setwrap")) setMenu(false, false);
+  $("backdrop").onclick = closeSheets;
+  document.addEventListener("click", e => { if (!PHONE.matches) return;
+    const t = e.target.closest("main.loopv .knob .top > label, main.loopv .s-dens, main.loopv .eachl"); if (!t) return;
+    const k = t.closest(".knob"), tip = (k || t).title || (k && k.querySelector(".say") ? k.querySelector(".say").textContent : "");
+    if (tip) toast(esc(tip), "tip", "", null, 2500); });
+  document.querySelector("header").addEventListener("click", e => { if (e.target === e.currentTarget && PHONE.matches && document.body.classList.contains("sheet-open")) closeSheets(); });
+  document.addEventListener("pointerdown", e => { if (PHONE.matches && document.body.classList.contains("sheet-open")) return;
+    if (G.menu && !e.target.closest("#setwrap")) setMenu(false, false);
     if (G.shareOpen && !e.target.closest("#sharewrap")) setSharePop(false, false);
     if (G.shapeOpen && !e.target.closest("#sndgrp")) setShape(false, false); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && G.menu) { e.preventDefault(); setMenu(false); }
     else if (e.key === "Escape" && G.shareOpen) { e.preventDefault(); setSharePop(false); }
-    else if (e.key === "Escape" && G.shapeOpen) { e.preventDefault(); setShape(false); } });
+    else if (e.key === "Escape" && G.shapeOpen) { e.preventDefault(); setShape(false); }
+    else if (e.key === "Escape" && G.sndOpen) { e.preventDefault(); setSndSheet(false); } });
   const sdrop = $("songdrop");
   ["dragenter", "dragover"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => sdrop.addEventListener(e, ev => { ev.preventDefault(); sdrop.classList.remove("over"); }));
@@ -1563,6 +1658,7 @@ async function init() {
     $("reveal").onclick = () => api("/api/reveal", { path: (S[G.sel] && S[G.sel].saved) || G.outdir }).catch(e => fail(e, "Reveal"));
   }
   $("saveall").onclick = saveAll;
+  $("saveall2").onclick = () => { setMenu(false, false); saveAll(); };
   const drop = $("drop");
   ["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
@@ -1571,7 +1667,10 @@ async function init() {
   document.body.addEventListener("drop", ev => { ev.preventDefault();
     if (G.mode === "song") { if (!sdrop.contains(ev.target)) addSongs([...ev.dataTransfer.files]); }
     else if (!drop.contains(ev.target)) onDrop(ev); });
+  if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1))
+    for (const id of ["filepick", "songfile"]) $(id).removeAttribute("accept");
   $("pick").onclick = () => $("filepick").click();
+  $("addloops").onclick = () => $("filepick").click();
   $("filepick").onchange = e => { addFiles([...e.target.files]); e.target.value = ""; };
   $("batchopen").onclick = () => openBatch(B.folder, B.items);
   $("dirpick").onchange = e => { const fs = [...e.target.files]; e.target.value = "";

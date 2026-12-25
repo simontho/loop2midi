@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <title>loop2midi</title>
+<meta name="description" content="Turn a drum loop into MIDI: drop a loop and get its kick, snare, hats and percussion as up to 8 lanes of drum notes, for Kong, Redrum or any drum machine. It runs in your browser: nothing is uploaded.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="loop2midi">
+<meta property="og:description" content="Drum loops into 8-lane MIDI, in your browser. Drop a loop, check the tempo and the notes, drag the MIDI into your DAW. Nothing is uploaded.">
+<meta property="og:url" content="https://loop2midi.simontho.com/">
+<meta property="og:image" content="https://loop2midi.simontho.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="loop2midi: a drum loop's kick, snare, hats and percussion as a grid of drum notes">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +27,7 @@
   <div class="popwrap" id="setwrap">
     <button class="btn" id="setbtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop">
       <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Export</span><span class="sum" id="setsum"></span><span class="car" aria-hidden="true">▾</span></button>
-    <div class="pop" id="pop" role="dialog" aria-label="Export settings" hidden>
+    <div class="pop" id="pop" role="dialog" aria-label="Export settings" tabindex="-1" hidden>
       <h4>MIDI file</h4>
       <div class="row"><label for="kit">Kit</label><select id="kit"></select><div class="hint notes" id="kitnotes"></div></div>
       <div class="row loopsonly lenrow"><span class="lbl" id="barslbl">Length</span><div class="seg" id="bars" role="group" aria-labelledby="barslbl"><button data-v="1">1 bar</button><button data-v="2">2 bars</button><button data-v="4">4 bars</button></div>
@@ -33,6 +43,7 @@
         <button class="btn" id="sheetexp" title="download your edits to every loop as loop2midi-sheet.tsv">Export session…</button>
         <button class="btn" id="sheetimp" title="read a loop2midi-sheet.tsv: open the same loops and your edits come back">Import session…</button>
         <input type="file" id="sheetfile" accept=".tsv,.txt,text/tab-separated-values" hidden></div>
+      <div class="sect phoneonly loopsonly"><button class="btn primary" id="saveall2" title="every open loop's .mid (one zip for two or more)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="saveall2t">Download all</span></button></div>
     </div>
   </div>
   <button class="btn staticonly" id="listenbtn" hidden aria-expanded="false" aria-controls="listen" title="read drums from a tab or an input"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg><span class="lt">Listen</span></button>
@@ -48,6 +59,7 @@
     <div class="note">Loops (30 s or less) open in the Loops view; a file over 30 s dropped there comes here.</div>
   </aside>
   <aside class="loopsonly">
+    <button class="btn" id="addloops" type="button" aria-label="Add loops" title="add loops"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     <div class="drop" id="drop"><b>Drop loops or a folder</b><br>WAV, AIFF, MP3, FLAC<span class="localonly"> · over 30 s opens in Song → loops</span><br>or <button class="link" id="pick">choose files</button> · <button class="link" id="batchopen">batch a folder</button></div>
     <input type="file" id="filepick" multiple accept=".wav,.aif,.aiff,.mp3,.flac,audio/*" hidden>
     <input type="file" id="dirpick" webkitdirectory hidden>
@@ -57,6 +69,7 @@
 </div>
 <footer class="staticonly">loop2midi runs in your browser: your loops are analysed here and nothing is uploaded.
   · loop2midi © 2026 simontho. All rights reserved. · <a href="LICENSES.txt">Licences</a> (pocketfft, dr_libs)</footer>
+<div class="backdrop" id="backdrop"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>window.L2M_STATIC = true; window.L2M_BACKEND = import("./backend-wasm.js").then(m => m.browserBackend());</script>
 <script src="voices.js"></script>
